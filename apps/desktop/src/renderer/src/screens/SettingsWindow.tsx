@@ -117,6 +117,10 @@ export function SettingsWindow() {
         {section === 'network' ? <NetworkPanel onError={setError} /> : null}
         {section === 'about' ? <AboutPanel /> : null}
       </div>
+
+      {/* The content column fades out under the empty top strip instead of being cut
+          by the window frame (design doc §9.11.2). */}
+      <div className="wx-settings__fade" aria-hidden="true" />
     </div>
   )
 }

@@ -740,7 +740,14 @@ self-drawn and there is no title strip. Measured at 125 % (800×698 device px �
 
 Both columns run the full window height; there is no rule under a title strip, and the top
 40 px is empty drag space on both sides. Group headings are the primary colour at 13 px,
-**not grey**. Do not draw the card's radius/shadow in CSS — they belong to the window. Select
+**not grey**. The content column **fades out under that strip** instead of being sliced by
+the window frame (the client's list behaviour, added 2026-11-28): `.wx-settings__fade` is a
+40 px overlay painted in `--wx-pane` — solid for its first 6 px, then a gradient to
+transparent — so a row dissolves as it leaves the top edge. Its length equals the empty
+strip above the content, which is why the fade needs no scroll listener and an unscrolled
+pane shows none; it is painted over the column rather than masking `.wx-settings__body`,
+because a mask would make the scroller a containing block for fixed descendants. Scroll
+work stays out of it: never add a scroll listener to drive the fade. Do not draw the card's radius/shadow in CSS — they belong to the window. Select
 pills are 28 px high, white with a hairline border, a 12 px label and a green rounded-square
 badge carrying up/down chevrons. The open list is our own portalled listbox (selected row in
 brand green, hover/keyboard row in a light grey) — a native `<select>` popup is drawn by the
