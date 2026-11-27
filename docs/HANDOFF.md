@@ -740,18 +740,21 @@ self-drawn and there is no title strip. Measured at 125 % (800×698 device px �
 
 Both columns run the full window height; there is no rule under a title strip, and the top
 40 px is empty drag space on both sides. The **content scroller starts below that strip**
-(`margin-top: 40px` on `.wx-settings__body`) and keeps its own 40 px of padding, so its
-first row sits **80 px under the window's top edge** — measured on the client, where the
-content begins level with the bottom of the first nav row. Group headings are the primary
+(`margin-top: 40px` on `.wx-settings__body`) and keeps 8 px of its own padding, so its
+first heading sits **~51 px under the window's top edge** — measured on the client, where
+the content opens just below the first nav row (55–57 px). Group headings are the primary
 colour at 13 px, **not grey**.
 The content column **fades out as it leaves the scroller's top edge** instead of being
 sliced by the window frame (added 2026-11-28): `.wx-settings__fade` is a 40 px overlay
 painted in `--wx-pane` — solid for its first 6 px, then a gradient to transparent — hung at
-`top: 40px`. Because the band covers exactly the scroller's own top padding, an unscrolled
-pane shows no fade at all and the fade needs **no scroll listener** (do not add one); the
-scroller's clip is what keeps rows out of the drag strip. It is painted over the column
-rather than masking the scroller, because a mask would make the element a containing block
-for fixed descendants. Do not draw the card's radius/shadow in CSS — they belong to the window. Select
+`top: 40px`, with `opacity: var(--wx-set-fade)`. **The strength follows the scroll
+position**, which is the client's own behaviour: 0 while the pane is at its top (so the
+first row opens crisp) and 1 by 32 px of scrolling. `SettingsWindow.followScroll` writes
+that one variable in the scroll handler and re-reads it when the section changes (a shorter
+pane clamps the scroller without firing a scroll event); it must **not** set React state —
+that would repaint the panel on every scroll frame. It is painted over the column rather
+than masking the scroller, because a mask would make the element a containing block for
+fixed descendants. Do not draw the card's radius/shadow in CSS — they belong to the window. Select
 pills are 28 px high, white with a hairline border, a 12 px label and a green rounded-square
 badge carrying up/down chevrons. The open list is our own portalled listbox (selected row in
 brand green, hover/keyboard row in a light grey) — a native `<select>` popup is drawn by the

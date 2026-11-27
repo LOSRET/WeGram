@@ -115,22 +115,23 @@
 .wx-settings__body {
   flex: 1;
   min-width: 0;
-  /* The scroller starts BELOW the 40 px drag strip, so no row can ever be painted in
-     that empty strip, and its own 40 px of padding puts the first row 80 px under the
-     window's top edge — the client's measured position (nav row 1 ends at 40, content
-     starts at 80). */
+  /* The scroller starts BELOW the 40 px drag strip, so no row is ever painted in that
+     empty strip, and 8 px of its own padding leaves the first row's heading ~51 px
+     under the window's top edge — the client's measured rest position (its first
+     heading sits just below the nav's first row). */
   margin-top: 40px;
-  padding: 40px 40px 24px;
+  padding: 8px 40px 24px;
   overflow-y: auto;
 }
 
 /* WeChat dissolves the pane's content as it leaves the scroller's top edge, so a row
-   is never cut by the frame. The band covers exactly that 40 px of padding, which is
-   empty while the pane is not scrolled — no fade at rest, and no scroll listener. The
-   solid 6 px head keeps the clip edge clean. Painted over the column instead of
-   masking the scroller: a mask would make the element a containing block for fixed
-   descendants, and the pane's background is a single token, so a gradient of that
-   token is the same picture. */
+   is never cut by the frame. The band hangs where the scroller begins and its strength
+   follows the scroll position (SettingsWindow writes --wx-set-fade: 0 at rest, 1 by
+   32 px), so the first row opens crisp and only a row that is actually leaving the top
+   is washed. The solid 6 px head keeps the clip edge clean. Painted over the column
+   instead of masking the scroller: a mask would make the element a containing block
+   for fixed descendants, and the pane's background is a single token, so a gradient of
+   that token is the same picture. */
 .wx-settings__fade {
   position: absolute;
   top: 40px;
@@ -138,6 +139,7 @@
   left: var(--wx-set-nav-w);
   height: 40px;
   background: linear-gradient(to bottom, var(--wx-pane) 6px, transparent);
+  opacity: var(--wx-set-fade, 0);
   pointer-events: none;
 }
 

@@ -1,5 +1,5 @@
 import type { AppSettings, AppSettingsPatch } from '@wegram/protocol'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { AccountPanel } from '@renderer/components/settings/AccountPanel'
 import { AboutPanel } from '@renderer/components/settings/AboutPanel'
@@ -41,6 +41,8 @@ export function SettingsWindow() {
   const [settings, setSettings] = useState<AppSettings | null>(null)
   const [section, setSection] = useState<SectionKey>('account')
   const [error, setError] = useState<string | null>(null)
+  const rootRef = useRef<HTMLDivElement | null>(null)
+  const bodyRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -70,6 +72,28 @@ export function SettingsWindow() {
   // Esc closes this window only; the shell stays exactly where it is.
   useEscapeKey(() => void invoke('settings:close'), { preventDefault: true })
 
+  /**
+   * The fade under the top strip follows the scroller, which is what the client
+   * does: at rest the pane shows no fade at all (the first row opens crisp) and it
+   * reaches full strength within the first 32 px, so a row leaving the top edge
+   * dissolves instead of being cut. This runs on every scroll frame, so it writes
+   * one CSS variable instead of setting state — a re-render here would repaint the
+   * whole panel while scrolling. (design doc §9.11.2)
+   */
+  const followScroll = useCallback((): void => {
+    const body = bodyRef.current
+    const root = rootRef.current
+    if (!body || !root) return
+    root.style.setProperty('--wx-set-fade', String(Math.min(1, body.scrollTop / 32)))
+  }, [])
+
+  // A shorter panel clamps the scroller without firing a scroll event, so re-read the
+  // position whenever the pane changes; otherwise the fade can stay lit over a pane
+  // that is at its top.
+  useEffect(() => {
+    followScroll()
+  }, [section, followScroll])
+
   // The writable half only: `canLaunchAtLogin` is an answer from main, never
   // something this window sends back (design doc §9.11.4).
   const patch = useCallback(async (next: AppSettingsPatch): Promise<void> => {
@@ -82,7 +106,7 @@ export function SettingsWindow() {
   }, [])
 
   return (
-    <div className="wx-settings">
+    <div className="wx-settings" ref={rootRef}>
       {/* The window is frameless: the top 40 px is the grab strip. */}
       <div className="wx-settings__drag" />
       <button
@@ -106,7 +130,7 @@ export function SettingsWindow() {
         }}
       />
 
-      <div className="wx-settings__body">
+      <div className="wx-settings__body" ref={bodyRef} onScroll={followScroll}>
         {error ? <div className="wx-set-error">{error}</div> : null}
         {section === 'account' ? <AccountPanel /> : null}
         {section === 'general' && settings ? (
