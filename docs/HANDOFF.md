@@ -1820,6 +1820,29 @@ counting against the forum's General marker, so a fully read topic still offered
 "N 条新消息" and its own rows stayed on 未读. The mock and browser preview apply the
 same `nextReadState` rule to one topic's rows.
 
+**Topic unread is the client's own count (2026-11-28).** TDLib keeps no per-topic unread
+counter: `updateForumTopic` carries the read markers but **no `unread_count`**
+(`td_api.tl` 1.8.70), and the chat-level `updateChatReadInbox.unread_count` is the forum's
+flat "以聊天方式查看" count (tdlib/td#2898, #2601) — so nothing pushed a new number after a
+read. Measured on the running account: a topic read to its newest message kept its badge
+(1937) for 10+ minutes; typing in 搜索话题 forced one `chats:topics` and the badge went to
+nothing. Fix: the renderer patches the row the moment `messages:read` lands
+(`lib/topics.ts` `topicReadPatch`, the same `nextReadState` rule the fakes use), and main
+re-reads **one** topic (`getForumTopic`, 1.5 s debounce per chat) and ships it as
+`evt:topics {ops:[{op:'upsert',topic}]}`; `mergeTopicRow` refuses to raise a cleared badge from
+an answer whose marker is behind ours. `updateForumTopic`'s own `last_read_inbox_message_id`
+is TDLib's confirmation of the read and ships as a `read` op (it clears the row without a round
+trip, while `getForumTopics` may still answer from a pre-read snapshot); `setTopics` merges
+page rows through `mergeTopicRow` so an inevitable refresh cannot rewind a cleared badge. Same
+shape as mithka's `ForumTopicIndex` (`recordRead` / `readsAheadOfPage` / `storeAll`), the other
+client that had to solve this. Also fixed in the same pass: `updateForumTopicInfo` carries no
+`chat_id` of its own (it lives in `info`), so TDLib's rename announcements were being dropped.
+An arrival is the same problem upside down: `evt:messages`'s `new` op moves its topic row
+(`topicArrival`: only an id newer than the row's own, not ours, above the read marker, so a
+duplicate or an already-represented row never counts twice), otherwise the badge would not rise
+until a page came back. Do not "fix" this by re-reading the whole page on every read — that is a
+server call per scroll step and the answer can be one round trip stale.
+
 **Measured caveats to keep:** `chat.view_as_topics` (not `chat.is_forum`) is what picks the
 view; General is id 1 and may be hidden/closed so the list can lack it; `getChatPinnedMessage`
 and `pinChatMessage` have no topic parameter (pins stay chat-level); `editForumTopic` cannot

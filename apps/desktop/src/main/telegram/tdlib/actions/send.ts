@@ -10,6 +10,7 @@ import { mapMessage } from '../map/message'
 import type { ActionDeps } from './deps'
 import { history } from './history'
 import { formattedText, inputText, replyTo, sendAndMap, topicRef } from './message-input'
+import { scheduleTopicRowRefresh } from './topics'
 
 export async function sendText(
   deps: ActionDeps,
@@ -134,6 +135,12 @@ export async function markRead(
       : {}),
     force_read: true,
   })
+  /**
+   * 话题已读 (design doc §9.12): TDLib has no per-topic unread counter to push, so
+   * the row this read belongs to is re-read once (debounced) and patched in the
+   * renderer — without it the list kept the counter it had when it loaded.
+   */
+  if (input.topicId) scheduleTopicRowRefresh(deps, input.chatId, input.topicId)
 }
 
 /**

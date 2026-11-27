@@ -149,7 +149,11 @@ export function App() {
       }),
       window.tg.on('evt:messages', (event) => {
         track(event.seq)
-        store.applyMessageOps(event.payload.chatId, event.payload.ops)
+        const { chatId, ops } = event.payload
+        store.applyMessageOps(chatId, ops)
+        // 话题: an arrival is the only signal a topic row's own counter gets, so
+        // its badge moves here rather than waiting for a page (lib/topics.ts).
+        useAppStore.getState().noteTopicMessages(chatId, ops)
       }),
       window.tg.on('evt:avatars', (event) => {
         track(event.seq)
@@ -205,6 +209,16 @@ export function App() {
        */
       window.tg.on('evt:topics', (event) => {
         track(event.seq)
+        const { chatId, ops } = event.payload
+        /**
+         * Whole rows (a topic read answers `getForumTopic`): patch them and do NOT
+         * re-read the page — TDLib's updates describe half a topic, these do not.
+         * Without rows the change is half an object and the list re-reads its page.
+         */
+        if (ops !== undefined && ops.length > 0) {
+          store.applyTopicOps(chatId, ops)
+          return
+        }
         store.noteTopicsChanged()
       }),
       /**

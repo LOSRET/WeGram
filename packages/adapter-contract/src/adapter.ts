@@ -13,6 +13,7 @@ import type {
   ChatSummary,
   ChatTopic,
   TopicIcon,
+  TopicOp,
   TopicPage,
   ConnectionState,
   Contact,
@@ -111,11 +112,14 @@ export type AdapterEvent =
   /** TDLib reloaded the installed sticker sets (cache first, then server). */
   | { type: 'stickerSets' }
   /**
-   * A forum's topic list changed: a rename/icon/close/pin, unread counters or a
-   * deletion (TDLib `updateForumTopicInfo` / `updateForumTopic`). The renderer
-   * re-reads the page it is showing; TDLib's update carries only part of a topic.
+   * A forum's topic list changed: a rename/icon/close/pin, a read counter or a
+   * deletion (TDLib `updateForumTopicInfo` / `updateForumTopic`).
+   *
+   * `ops` carry whole rows (a topic read answers `getForumTopic`), and the
+   * renderer patches them in place; without `ops` the update describes only part
+   * of a topic and the list re-reads the page it is showing.
    */
-  | { type: 'topics'; chatId: number }
+  | { type: 'topics'; chatId: number; ops?: TopicOp[] }
   | {
       type: 'file'
       fileId: number

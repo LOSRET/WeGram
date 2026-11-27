@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 
 import { invoke } from '../../lib/ipc'
 import { mayMarkRead } from '../../lib/readGate'
+import { useAppStore } from '../../store/useAppStore'
 
 /**
  * How long the newest message may sit in an open, focused window before it is
@@ -41,11 +42,22 @@ export function useMarkRead(
         focused: document.hasFocus(),
       })
       if (!allowed) return
+      const upToMessageId = seenUpToMessageId
       void invoke('messages:read', {
         chatId,
         ...(topicId === null ? {} : { topicId }),
-        upToMessageId: seenUpToMessageId,
-      }).catch(() => undefined)
+        upToMessageId,
+      })
+        .then(() => {
+          /**
+           * 话题 (design doc §9.12): TDLib pushes no per-topic unread counter, so the
+           * row the report belongs to is moved here — the list would otherwise keep
+           * the counter it had when it loaded (see `lib/topics.ts`).
+           */
+          if (topicId === null) return
+          useAppStore.getState().applyTopicOps(chatId, [{ op: 'read', topicId, upToMessageId }])
+        })
+        .catch(() => undefined)
     }
     const timer = window.setTimeout(markRead, MARK_READ_DELAY_MS)
     // Reopening the window (or the pane) re-checks: the reader may have been

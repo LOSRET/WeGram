@@ -151,7 +151,13 @@ export function createMockTopics(store: MockTopicStore) {
     if (!read) return
     fixture.topics = read.topics
     syncChatUnread(fixture)
-    announce(store, chatId)
+    // The read topic as this fake now describes it — the same row TDLib answers
+    // with `getForumTopic` — so the list patches one row instead of re-reading.
+    const updated = read.topics.find((topic) => topic.id === topicId)
+    if (updated) {
+      store.emit({ type: 'topics', chatId, ops: [{ op: 'upsert', topic: { ...updated } }] })
+    }
+    store.emit({ type: 'chats', ops: [{ op: 'upsert', chat: { ...fixture.chat } }] })
   }
 
   /** 以聊天方式查看 / 以话题方式查看. */

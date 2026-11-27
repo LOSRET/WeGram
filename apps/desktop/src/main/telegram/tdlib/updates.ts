@@ -299,11 +299,39 @@ export function createUpdateHandler(deps: UpdateDeps): (update: TdObject) => Pro
        * topic, so the list re-reads its page (`evt:topics`) instead of patching a
        * row from half an update.
        */
-      case 'updateForumTopicInfo':
-      case 'updateForumTopic':
-        if (Number(update.chat_id) > 0)
-          deps.emit({ type: 'topics', chatId: Number(update.chat_id) })
+      case 'updateForumTopic': {
+        const chatId = Number(update.chat_id ?? 0)
+        if (!(chatId > 0)) return
+        /**
+         * The update carries the topic's read watermark, which is the one number
+         * TDLib confirms for a read: a scoped `viewMessages` moves it even while
+         * the topic page's `unread_count` can still be answered from a snapshot
+         * that predates the read (measured 2026-11-28). So the watermark becomes a
+         * `read` op and the row clears without a round trip; the page re-read
+         * below still covers the pin / mute / draft half of the same update.
+         */
+        const topicId = Number(update.forum_topic_id ?? 0)
+        const readInbox = Number(update.last_read_inbox_message_id ?? 0)
+        if (topicId > 0 && readInbox > 0) {
+          deps.emit({
+            type: 'topics',
+            chatId,
+            ops: [{ op: 'read', topicId, upToMessageId: readInbox }],
+          })
+        }
+        deps.emit({ type: 'topics', chatId })
         return
+      }
+      /**
+       * A rename / new icon. The chat id lives inside `info` — the update itself
+       * carries none, so reading `update.chat_id` here silently dropped every
+       * one of these events.
+       */
+      case 'updateForumTopicInfo': {
+        const chatId = Number(update.info?.chat_id ?? update.chat_id ?? 0)
+        if (chatId > 0) deps.emit({ type: 'topics', chatId })
+        return
+      }
       /** 以聊天方式查看 / 以话题方式查看 flips the summary's `forum` flag. */
       case 'updateChatViewAsTopics':
         await emitChatUpsert(deps, update.chat_id)

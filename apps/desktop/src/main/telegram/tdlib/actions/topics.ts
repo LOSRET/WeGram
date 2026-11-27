@@ -232,6 +232,52 @@ export async function deleteTopic(
   deps.emit({ type: 'topics', chatId })
 }
 
+/** A topic row is re-read this long after the last read report for its chat. */
+const TOPIC_ROW_REFRESH_MS = 1_500
+/** One pending row refresh per chat: reading through a topic reports many reads. */
+const pendingRowRefreshes = new Map<number, ReturnType<typeof setTimeout>>()
+
+/**
+ * 话题已读 (design doc §9.12): re-read ONE topic after a read report.
+ *
+ * TDLib pushes no unread counter for a topic — `updateForumTopic` carries the read
+ * markers but no `unread_count` (td_api.tl 1.8.70), and the chat-level
+ * `updateChatReadInbox` counter is the forum's flat "以聊天方式查看" number, not
+ * this topic's. So a read changed nothing in the topic list until something else
+ * re-read the whole page (measured 2026-11-28). `getForumTopic` answers the row
+ * with its server counter and the renderer patches it in place; the debounce
+ * keeps one scroll through a topic from asking once per seen message, and gives
+ * the server a moment to record the read.
+ */
+export function scheduleTopicRowRefresh(
+  deps: Pick<ActionDeps, 'invoke' | 'emit' | 'logger'>,
+  chatId: number,
+  topicId: number,
+): void {
+  const pending = pendingRowRefreshes.get(chatId)
+  if (pending !== undefined) clearTimeout(pending)
+  const timer = setTimeout(() => {
+    pendingRowRefreshes.delete(chatId)
+    void refreshTopicRow(deps, chatId, topicId).catch((error: unknown) => {
+      deps.logger.warn(
+        `topic ${chatId}/${topicId} row refresh failed: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      )
+    })
+  }, TOPIC_ROW_REFRESH_MS)
+  pendingRowRefreshes.set(chatId, timer)
+}
+
+async function refreshTopicRow(
+  deps: Pick<ActionDeps, 'invoke' | 'emit'>,
+  chatId: number,
+  topicId: number,
+): Promise<void> {
+  const topic = await fetchTopic(deps, chatId, topicId)
+  deps.emit({ type: 'topics', chatId, ops: [{ op: 'upsert', topic }] })
+}
+
 export async function topicLink(
   deps: Pick<ActionDeps, 'invoke' | 'logger'>,
   chatId: number,

@@ -91,3 +91,35 @@ export const topicPageSchema = z.object({
   next: topicCursorSchema.nullable(),
 })
 export type TopicPage = z.infer<typeof topicPageSchema>
+
+/**
+ * One patch to a cached topic row.
+ *
+ * `evt:topics` used to carry the chat id alone, because TDLib's
+ * `updateForumTopicInfo` / `updateForumTopic` describe half a topic and the list
+ * re-read its page instead of guessing. That strategy is wrong for READ STATE:
+ * TDLib pushes no per-topic unread counter (`updateForumTopic` has no
+ * `unread_count`) and the chat-level counter is the forum's flat
+ * "以聊天方式查看" number, so a read cleared nothing until something else re-read
+ * the page. Measured 2026-11-28: a topic read to its newest message kept its
+ * badge (1937) until 搜索话题 forced a re-read, which then showed 0.
+ *
+ * An `upsert` is one whole row the client got back for a read
+ * (`getForumTopic`); a `read` is the renderer's own patch, applied the moment
+ * `messages:read` landed, so the badge, the buoy and the receipt of the open
+ * topic move together without waiting for a page.
+ */
+export const topicOpSchema = z.discriminatedUnion('op', [
+  /** One topic as the server (or a fake) now describes it. */
+  z.object({ op: z.literal('upsert'), topic: chatTopicSchema }),
+  /**
+   * `upToMessageId` was reported read inside `topicId`: the row's marker moves
+   * and its counter drops by what was actually on screen.
+   */
+  z.object({
+    op: z.literal('read'),
+    topicId: z.number().int().positive(),
+    upToMessageId: z.number().int().positive(),
+  }),
+])
+export type TopicOp = z.infer<typeof topicOpSchema>

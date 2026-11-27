@@ -38,6 +38,104 @@ export function topicBadge(topic: ChatTopic): number | null {
   return topic.unread > 0 ? topic.unread : null
 }
 
+/** What the read rule needs from a row; a `Message` satisfies it. */
+export interface TopicReadRow {
+  id: number
+  outgoing: boolean
+}
+
+/**
+ * 话题内已读, applied to the topic's own row (design doc §9.12).
+ *
+ * TDLib maintains no per-topic unread counter: `updateForumTopic` carries the read
+ * markers but no `unread_count`, and the topic list only ever refreshes on
+ * `evt:topics`, so a topic read to its newest message kept the badge it had when
+ * the list loaded (measured 2026-11-28). The rule is the one the fakes already
+ * use for a topic (`@wegram/mock-session` `nextReadState`): the marker only moves
+ * forward, the counter drops by the incoming rows that were actually on screen,
+ * and a report that reached the topic's newest message clears it outright — the
+ * reader cannot have counted what the window never loaded.
+ */
+export function topicReadPatch(
+  topic: ChatTopic,
+  upToMessageId: number,
+  rows: readonly TopicReadRow[],
+): ChatTopic {
+  const previous = topic.lastReadInboxMessageId ?? 0
+  const marker = Math.max(previous, upToMessageId)
+  const reachedEnd = topic.lastMessageId !== undefined && marker >= topic.lastMessageId
+  const seen = rows.filter(
+    (row) => !row.outgoing && row.id > previous && row.id <= upToMessageId,
+  ).length
+  const unread = reachedEnd ? 0 : Math.max(0, topic.unread - seen)
+  const lastReadInboxMessageId = marker > 0 ? marker : undefined
+  if (unread === topic.unread && lastReadInboxMessageId === topic.lastReadInboxMessageId) {
+    return topic
+  }
+  return {
+    ...topic,
+    unread,
+    ...(lastReadInboxMessageId === undefined ? {} : { lastReadInboxMessageId }),
+  }
+}
+
+/** What the arrival rule needs from a message; a `Message` satisfies it. */
+export interface TopicArrivalRow {
+  id: number
+  outgoing: boolean
+}
+
+/**
+ * One arriving message, applied to the topic row it belongs to.
+ *
+ * The same reason as `topicReadPatch`: TDLib pushes no per-topic counter, so a
+ * badge would sit at the value the last page gave it until something re-read the
+ * list. `updateNewMessage` is the only signal an arrival has, and it must not be
+ * counted twice: a row at or below the read watermark is already read, a message
+ * no newer than the row's own newest was already represented by the page, and
+ * our own messages never count. Reaching a newer id also records it, which is
+ * what lets the next read decide whether it reached the end of the topic.
+ */
+export function topicArrival(topic: ChatTopic, message: TopicArrivalRow): ChatTopic {
+  if (message.id <= (topic.lastMessageId ?? 0)) return topic
+  const counted =
+    !message.outgoing && message.id > (topic.lastReadInboxMessageId ?? 0)
+  return {
+    ...topic,
+    lastMessageId: message.id,
+    unread: counted ? topic.unread + 1 : topic.unread,
+  }
+}
+
+/**
+ * A re-read row meets the one the list is holding.
+ *
+ * `getForumTopics` / `getForumTopic` can answer with a snapshot one round trip
+ * behind the read this client just reported, and taking it verbatim put the badge
+ * back up. A row that carries newer activity is trusted whole; an answer whose
+ * marker has not caught up with ours keeps our marker and never raises the
+ * counter we already cleared.
+ */
+export function mergeTopicRow(local: ChatTopic, incoming: ChatTopic): ChatTopic {
+  const localMarker = local.lastReadInboxMessageId ?? 0
+  const incomingMarker = incoming.lastReadInboxMessageId ?? 0
+  const keepNewest = (local.lastMessageId ?? 0) > (incoming.lastMessageId ?? 0)
+  /**
+   * The local row is ahead when the reader's read has not reached the server's
+   * copy yet, or when it already counted an arrival the page predates. Both are
+   * the same three fields mithka's `readsAheadOfPage` compares.
+   */
+  const ahead =
+    localMarker > incomingMarker || (keepNewest && local.unread > 0)
+  if (!ahead) return incoming
+  return {
+    ...incoming,
+    ...(localMarker > 0 ? { lastReadInboxMessageId: localMarker } : {}),
+    ...(keepNewest ? { lastMessageId: local.lastMessageId } : {}),
+    unread: keepNewest ? local.unread : Math.min(local.unread, incoming.unread),
+  }
+}
+
 /**
  * The two read markers a transcript reads, whatever row it belongs to.
  *

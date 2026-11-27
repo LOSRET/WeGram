@@ -10,6 +10,7 @@ import type {
   MessageTextSize,
   PeerStatus,
   SendKey,
+  TopicOp,
   UserAvatar,
 } from '@wegram/protocol'
 import type { StateCreator } from 'zustand'
@@ -189,6 +190,20 @@ export interface TopicActions {
   setTopics: (chatId: number, topics: ChatTopic[]) => void
   /** Append one page (the list's cursor paging). */
   mergeTopics: (chatId: number, topics: ChatTopic[]) => void
+  /**
+   * Patch rows in place: the whole rows a topic write returned (`evt:topics` with
+   * `ops`) and the renderer's own read patch. TDLib pushes no per-topic unread
+   * counter, so a read has to move the row itself — see `lib/topics.ts`
+   * `topicReadPatch`, and `topic.ts` in @wegram/protocol for the two ops.
+   */
+  applyTopicOps: (chatId: number, ops: TopicOp[]) => void
+  /**
+   * `evt:messages` arrivals move their topic's row: TDLib has no per-topic
+   * counter, so the badge grows from `updateNewMessage` or not at all (the same
+   * rule as `lib/topics.ts` `topicArrival`). Nothing happens unless the chat is
+   * a forum whose topic list is already cached.
+   */
+  noteTopicMessages: (chatId: number, ops: MessageOp[]) => void
   /**
    * `evt:topics` said this forum changed. The hook bumps a version instead of
    * patching rows: TDLib's update carries only part of a topic's state.

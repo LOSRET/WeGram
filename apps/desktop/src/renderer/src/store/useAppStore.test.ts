@@ -1,4 +1,4 @@
-import type { Message, MessageOp } from '@wegram/protocol'
+import type { ChatTopic, Message, MessageOp } from '@wegram/protocol'
 import { beforeEach, describe, expect, it } from 'vitest'
 
 import { useAppStore } from './useAppStore'
@@ -31,6 +31,111 @@ const readOp = (): MessageOp => ({ op: 'read', chatId: CHAT_ID, upToMessageId: 5
 
 beforeEach(() => {
   useAppStore.getState().reset()
+})
+
+describe('applyTopicOps', () => {
+  function topicRow(overrides: Partial<ChatTopic> = {}): ChatTopic {
+    return {
+      id: 11,
+      title: '版本发布',
+      isGeneral: false,
+      isClosed: false,
+      isPinned: false,
+      muted: false,
+      iconColor: 0xffd67e,
+      unread: 2,
+      lastReadInboxMessageId: 1210,
+      lastMessageId: 1211,
+      ...overrides,
+    }
+  }
+
+  it('patches the row an upsert names and leaves the rest alone', () => {
+    const other = topicRow({ id: 12, title: '闲聊', unread: 0 })
+    useAppStore.getState().setTopics(CHAT_ID, [topicRow(), other])
+
+    useAppStore.getState().applyTopicOps(CHAT_ID, [
+      { op: 'upsert', topic: topicRow({ unread: 0, lastReadInboxMessageId: 1211 }) },
+    ])
+
+    const rows = useAppStore.getState().topicsByChat[CHAT_ID] ?? []
+    expect(rows[0]).toMatchObject({ unread: 0, lastReadInboxMessageId: 1211 })
+    expect(rows[1]).toBe(other)
+  })
+
+  it('moves the marker and clears the counter for our own read report', () => {
+    useAppStore.getState().setTopics(CHAT_ID, [topicRow()])
+
+    useAppStore.getState().applyTopicOps(CHAT_ID, [
+      { op: 'read', topicId: 11, upToMessageId: 1211 },
+    ])
+
+    const row = (useAppStore.getState().topicsByChat[CHAT_ID] ?? [])[0]
+    expect(row).toMatchObject({ unread: 0, lastReadInboxMessageId: 1211 })
+  })
+
+  it('does not let a page that predates our read rewind a cleared row', () => {
+    useAppStore.getState().setTopics(CHAT_ID, [
+      topicRow({ unread: 0, lastReadInboxMessageId: 1211 }),
+    ])
+
+    // The server's page is one read behind (its marker is still 1210).
+    useAppStore.getState().setTopics(CHAT_ID, [
+      topicRow({ unread: 9, lastReadInboxMessageId: 1210 }),
+    ])
+
+    const rows = useAppStore.getState().topicsByChat[CHAT_ID] ?? []
+    expect(rows[0]).toMatchObject({ unread: 0, lastReadInboxMessageId: 1211 })
+  })
+
+  it('moves one row for an arrival, and only for a forum', () => {
+    useAppStore.getState().setChats([
+      {
+        id: CHAT_ID,
+        title: '论坛',
+        kind: 'group',
+        unread: 0,
+        pinned: false,
+        muted: false,
+        forum: true,
+      },
+    ])
+    useAppStore.getState().setTopics(CHAT_ID, [topicRow({ unread: 0, lastMessageId: 1211 })])
+
+    useAppStore
+      .getState()
+      .noteTopicMessages(CHAT_ID, [
+        { op: 'new', message: { ...message(1212), topicId: 11 } },
+      ])
+
+    expect((useAppStore.getState().topicsByChat[CHAT_ID] ?? [])[0]).toMatchObject({
+      unread: 1,
+      lastMessageId: 1212,
+    })
+  })
+
+  it('ignores arrivals for a chat that is not a forum', () => {
+    useAppStore.getState().setChats([
+      { id: CHAT_ID, title: '群', kind: 'group', unread: 0, pinned: false, muted: false },
+    ])
+    useAppStore.getState().setTopics(CHAT_ID, [topicRow({ unread: 0, lastMessageId: 1211 })])
+
+    useAppStore
+      .getState()
+      .noteTopicMessages(CHAT_ID, [
+        { op: 'new', message: { ...message(1212), topicId: 11 } },
+      ])
+
+    expect((useAppStore.getState().topicsByChat[CHAT_ID] ?? [])[0]?.unread).toBe(0)
+  })
+
+  it('ignores ops for a list that was never read', () => {
+    useAppStore.getState().applyTopicOps(CHAT_ID, [
+      { op: 'upsert', topic: topicRow() },
+    ])
+
+    expect(useAppStore.getState().topicsByChat[CHAT_ID]).toBeUndefined()
+  })
 })
 
 describe('applyMessageOps', () => {

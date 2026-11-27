@@ -122,13 +122,19 @@ export function TopicsSidebar({ chat, open, onBack }: TopicsSidebarProps) {
       items.push({
         label: '标为已读',
         onSelect: () =>
-          void run(() =>
-            invoke('messages:read', {
+          void run(async () => {
+            const upToMessageId = topic.lastMessageId ?? 0
+            await invoke('messages:read', {
               chatId: chat.id,
               topicId: topic.id,
-              upToMessageId: topic.lastMessageId ?? 0,
-            }),
-          ),
+              upToMessageId,
+            })
+            // TDLib pushes no per-topic counter, so this report has to move the row
+            // too — the transcript's own report does the same (see lib/topics.ts).
+            useAppStore.getState().applyTopicOps(chat.id, [
+              { op: 'read', topicId: topic.id, upToMessageId },
+            ])
+          }),
       })
     }
     items.push({

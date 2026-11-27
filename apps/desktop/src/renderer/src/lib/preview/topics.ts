@@ -152,7 +152,14 @@ export function previewTopicMarkRead(
   if (!read) return
   store.topicsByChat[chatId] = read.topics
   syncChatUnread(store, chatId)
-  announce(store, chatId)
+  // The read topic as one whole row (what the real adapter gets from
+  // `getForumTopic`), not a whole-page re-read.
+  const updated = read.topics.find((topic) => topic.id === topicId)
+  if (updated) {
+    store.emit('evt:topics', { chatId, ops: [{ op: 'upsert', topic: { ...updated } }] })
+  }
+  const chat = store.chats.find((item) => item.id === chatId)
+  if (chat) store.emit('evt:chats', { ops: [{ op: 'upsert', chat: { ...chat } }] })
 }
 
 /** 以聊天方式查看 / 以话题方式查看. */

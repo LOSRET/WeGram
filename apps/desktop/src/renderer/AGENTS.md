@@ -643,6 +643,15 @@ The renderer is a sandboxed web page: **no `electron`, no `node:*`, no `tdl`**
   that cannot initialise falls back to thumbnails + the per-cell hover animation
   (`loadThorvg()` tries WebGL, then ThorVG's software renderer), so never let a failed
   `loadThorvg()` break the panel.
+- **话题未读没有事件可等,必须自己改行.** TDLib 不维护话题级未读:`updateForumTopic`
+  只带 read 标记、不带 `unread_count`,会话级的那个计数是论坛"以聊天方式查看"的扁平值
+  (tdlib/td#2601、#2898)。所以话题列表只在 `evt:topics` 时重取,读完一条话题时角标会
+  一直停在列表加载时的数字(2026-11-28 实测:读到最新一条后仍是 1937,搜索框强制重取才变 0)。
+  规则:`messages:read` 成功后调用 store 的 `applyTopicOps(chatId,[{op:'read',…}])`,由
+  `lib/topics.ts` 的 `topicReadPatch` 就地改 `unread`/`lastReadInboxMessageId`;主进程去抖
+  1.5s 后用 `getForumTopic` 回一行 `upsert`,`mergeTopicRow` 保证落后的服务端答案不会把
+  已经清掉的角标抬回去。不要改成"每次已读重取整页"——滚动一次就是一次服务端请求,而且
+  答案可能比刚上报的已读还旧。
 - **话题的 transcript 属于一个 chat + topic 对,不是属于 chat.** `historyTopicByChat`
   says which topic `messagesByChat[chatId]` holds; the pane draws a loading state
   while it does not match the selected topic. Do not "fix" a stale transcript by

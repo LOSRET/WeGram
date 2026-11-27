@@ -14,7 +14,7 @@
  * `TDLIB_PROXY`, `TDLIB_SESSION_DIR`). The forum is deleted at the end unless
  * `WEGRAM_TEST_KEEP=1`.
  */
-import type { ChatSummary } from '@wegram/protocol'
+import type { ChatSummary, ChatTopic } from '@wegram/protocol'
 
 import {
   authorizeTestDc,
@@ -306,8 +306,38 @@ async function main(): Promise<void> {
       await adapter.setPinnedMessage(forumId, null, created.id)
     })
 
-    await soft('topic mark read accepted', async () => {
-      await adapter.markRead({ chatId: forumId, topicId: created.id, upToMessageId: message.id })
+    /**
+     * The client re-reads ONE topic after a read: TDLib pushes no per-topic unread
+     * counter (`updateForumTopic` carries the markers only), so the row has to be
+     * fetched and patched. On a single-account test DC every message is outgoing,
+     * so the topic cannot report unread traffic; this asserts the row comes back
+     * with zero, and `lib/topics.test.ts` pins the counter arithmetic itself.
+     */
+    await soft('topic mark read refreshes that row', async () => {
+      const rows: ChatTopic[] = []
+      const off = adapter.onEvent((event) => {
+        if (event.type !== 'topics' || event.chatId !== forumId) return
+        for (const op of event.ops ?? []) {
+          if (op.op === 'upsert') rows.push(op.topic)
+        }
+      })
+      try {
+        await adapter.markRead({ chatId: forumId, topicId: created.id, upToMessageId: message.id })
+        const deadline = Date.now() + 15_000
+        while (Date.now() < deadline) {
+          const row = rows.find((topic) => topic.id === created.id)
+          if (row) {
+            if (row.unread !== 0) {
+              throw new Error('the read topic still reports ' + row.unread + ' unread')
+            }
+            return
+          }
+          await new Promise((done) => setTimeout(done, 300))
+        }
+        throw new Error('no topic row was refreshed after the read')
+      } finally {
+        off()
+      }
     })
 
     // ---- tabs / sidebar ---------------------------------------------------

@@ -6,6 +6,7 @@ import { authStateSchema, connectionStateSchema, userAvatarSchema } from './dto'
 import { messageOpSchema } from './message-ops'
 import { miniAppControlsSchema, miniAppMenuSchema } from './miniapp'
 import { peerStatusSchema } from './presence'
+import { topicOpSchema } from './topic'
 import { messageTextSizeSchema, proxyStateSchema, sendKeySchema } from './settings'
 import { appErrorSchema } from './errors'
 
@@ -120,7 +121,16 @@ export const eventSchemas = {
     }),
   ),
   'evt:stickerSets': envelope(z.object({})),
-  'evt:topics': envelope(z.object({ chatId: z.number().int() })),
+  /**
+   * 话题 (design doc §9.12). `ops` are whole rows a write returned (a topic read);
+   * with no `ops` the update is a half object and the list re-reads its page.
+   */
+  'evt:topics': envelope(
+    z.object({
+      chatId: z.number().int(),
+      ops: z.array(topicOpSchema).optional(),
+    }),
+  ),
   'evt:mediaCleared': envelope(z.object({})),
   'evt:locate': envelope(
     z.object({

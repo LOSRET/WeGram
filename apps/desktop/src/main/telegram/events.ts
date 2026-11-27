@@ -37,7 +37,10 @@ export function publishAdapterEvent(bus: EventBus, event: AdapterEvent): void {
       bus.publish('evt:stickerSets', {})
       return
     case 'topics':
-      bus.publish('evt:topics', { chatId: event.chatId })
+      bus.publish('evt:topics', {
+        chatId: event.chatId,
+        ...(event.ops === undefined || event.ops.length === 0 ? {} : { ops: event.ops }),
+      })
       return
     case 'file':
       bus.publish('evt:file', {
