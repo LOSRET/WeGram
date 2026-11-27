@@ -115,20 +115,25 @@
 .wx-settings__body {
   flex: 1;
   min-width: 0;
+  /* The scroller starts BELOW the 40 px drag strip, so no row can ever be painted in
+     that empty strip, and its own 40 px of padding puts the first row 80 px under the
+     window's top edge — the client's measured position (nav row 1 ends at 40, content
+     starts at 80). */
+  margin-top: 40px;
   padding: 40px 40px 24px;
   overflow-y: auto;
 }
 
-/* WeChat dissolves the pane's content as it leaves the window's top edge, so a row
-   is never cut by the frame. The solid 6 px head keeps that edge clean, and the
-   40 px length is exactly the empty strip above the content — an unscrolled pane
-   therefore shows no fade at all, and no scroll listener is needed. It is painted
-   over the column instead of masking the scroller: a mask would make the element a
-   containing block for fixed descendants, and the pane's background is a single
-   token, so a gradient of that token is the same picture. */
+/* WeChat dissolves the pane's content as it leaves the scroller's top edge, so a row
+   is never cut by the frame. The band covers exactly that 40 px of padding, which is
+   empty while the pane is not scrolled — no fade at rest, and no scroll listener. The
+   solid 6 px head keeps the clip edge clean. Painted over the column instead of
+   masking the scroller: a mask would make the element a containing block for fixed
+   descendants, and the pane's background is a single token, so a gradient of that
+   token is the same picture. */
 .wx-settings__fade {
   position: absolute;
-  top: 0;
+  top: 40px;
   right: 0;
   left: var(--wx-set-nav-w);
   height: 40px;
