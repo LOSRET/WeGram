@@ -31,6 +31,8 @@ own window since 2026-11-27, design doc §9.13),
 `bot.ts` (机器人: the command list plus the empty-chat introduction and the optional
 Web App menu the composer's 小程序 button opens, a callback button's answer, and the
 inline query (`@bot query`) result rows — four channels),
+`account.ts` (多账号: the `Account` row the switcher paints, and the
+`accounts:list` / `switch` / `add` / `logout` / `remove` channels),
 `miniapp.ts` (小程序 / Telegram Mini Apps: the four entry surfaces in `miniapp:open`,
 `miniapp:init` title+theme+native controls, `miniapp:menu` + its card's
 `menuState` / `menuPick` row table, `reload` / `close` / `press`,
@@ -56,8 +58,11 @@ over the budget is a signal to split the domain out, not to raise the cap.
   Schema>` clauses make a missing schema a compile error, and preload + the main
   router pick the channel up automatically. **Never build channel names by
   concatenation** — preload whitelists literal names only.
-- Every event payload is wrapped in `envelope()`, which adds `seq`. The renderer
-  treats a gap in `seq` as "re-sync".
+- Every event payload is wrapped in an envelope, which adds `seq`. The renderer
+  treats a gap in `seq` as "re-sync". An account's own events go through
+  `accountEnvelope()` instead and carry `accountId`; their channels are listed in
+  `accountScopedEvents`. The counter stays one per process — splitting it per
+  account would make every window see permanent holes.
 - Secrets never travel in clear text: password / MTProxy secret cross IPC only as
   `MASK` (`'***'`), and the main process seals them through
   `main/security/secrets.ts`.

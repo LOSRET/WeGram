@@ -5,6 +5,10 @@ import { createLogger } from './util'
 const logger = createLogger('notifications')
 
 export interface NotificationTarget {
+  /** 多账号: which account raised it; its click switches to that account first. */
+  accountId: number
+  /** The account's name, so two accounts' toasts are told apart. */
+  accountLabel: string
   chatId: number
   messageId: number
   /** 话题 the message belongs to; the click opens it first. */
@@ -18,8 +22,17 @@ export interface NotificationTarget {
 export interface NotificationCenterOptions {
   /** The shell window, if it currently exists. */
   getShellWindow: () => BrowserWindow | null
-  /** Raise the shell and open the chat at the message the reader clicked. */
-  onOpen: (target: { chatId: number; messageId: number; topicId?: number }) => void
+  /**
+   * Raise the shell and open the chat at the message the reader clicked. The
+   * account comes along: the shell shows one account, so the click may have to
+   * switch before it can locate the chat.
+   */
+  onOpen: (target: {
+    accountId: number
+    chatId: number
+    messageId: number
+    topicId?: number
+  }) => void
   /**
    * 桌面通知's local switch (设置 → 消息通知). Read at delivery time, so turning it
    * off takes effect on the next message instead of the next restart.
@@ -44,14 +57,23 @@ const MAX_LIVE = 5
  * it is announced, and the window flashes until it gets focus.
  */
 export class NotificationCenter {
-  /** The conversation the shell shows; reported by the renderer. */
-  private activeChatId: number | null = null
+  /**
+   * The conversation the shell shows, reported by the renderer. It belongs to one
+   * account: a chat id is only unique inside an account, so suppressing on the id
+   * alone would swallow a background account's toast for "its" chat 42.
+   */
+  private active: { accountId: number; chatId: number } | null = null
   private readonly live = new Set<Notification>()
 
   constructor(private readonly options: NotificationCenterOptions) {}
 
-  setActiveChat(chatId: number | null): void {
-    this.activeChatId = chatId
+  setActiveChat(accountId: number, chatId: number | null): void {
+    this.active = chatId === null ? null : { accountId, chatId }
+  }
+
+  /** 切换账号: the previous account's conversation is not "shown" any more. */
+  clearActiveChat(): void {
+    this.active = null
   }
 
   notify(target: NotificationTarget): void {
@@ -61,14 +83,23 @@ export class NotificationCenter {
     const shellReady = shell !== null && !shell.isDestroyed()
     const focused =
       shellReady && shell.isFocused() && shell.isVisible() && !shell.isMinimized()
-    if (focused && this.activeChatId === target.chatId) return
+    if (
+      focused &&
+      this.active?.accountId === target.accountId &&
+      this.active.chatId === target.chatId
+    ) {
+      return
+    }
 
     // The taskbar is the fallback signal on a machine where toasts are disabled.
     if (shellReady && !focused) shell.flashFrame(true)
 
     if (!Notification.isSupported()) return
+    const title = target.title || 'WeGram'
     const notification = new Notification({
-      title: target.title || 'WeGram',
+      // 多账号: Windows toasts show only a title and a body, so the account goes
+      // on the title line beside the sender.
+      title: target.accountLabel ? `${title} · ${target.accountLabel}` : title,
       body: target.text,
       silent: target.isSilent,
     })
@@ -82,6 +113,7 @@ export class NotificationCenter {
     notification.on('click', () => {
       this.live.delete(notification)
       this.options.onOpen({
+        accountId: target.accountId,
         chatId: target.chatId,
         messageId: target.messageId,
         ...(target.topicId === undefined ? {} : { topicId: target.topicId }),

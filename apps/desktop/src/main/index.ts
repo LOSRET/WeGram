@@ -19,11 +19,14 @@ import { SettingsStore } from './store/settings'
 import { cacheLimitBytes } from './storage-usage'
 import { getCacheLimit, getCloseBehavior, getDesktopNotifications } from './store/prefs'
 import { UiDatabase } from './store/ui-db'
-import { createAdapter } from './telegram'
+import { envTestDc } from './accounts/dirs'
+import { AccountManager } from './accounts/manager'
+import type { AccountRuntime } from './accounts/manager'
+import type { AdapterEvent } from './telegram/adapter'
 import type { TelegramAdapter } from './telegram/adapter'
 import { publishAdapterEvent } from './telegram/events'
 import { EventBus } from './telegram/updates'
-import { createTray, destroyTray } from './tray'
+import { createTray, destroyTray, setTraySummary } from './tray'
 import { createLogger } from './util'
 import { closeSettingsWindow, setSettingsTheme } from './settings-window'
 import {
@@ -62,7 +65,11 @@ app.setAppUserModelId('dev.wegram.desktop')
 registerMediaScheme()
 
 let mainWindow: BrowserWindow | null = null
+/** 多账号: the active account's client; the manager owns every client's client. */
 let adapter: TelegramAdapter | null = null
+let accounts: AccountManager | null = null
+/** The active account's TDLib connection state; the shell seeds its header from it. */
+let lastConnection: ConnectionState = 'connecting'
 /** Owns the proxy in force (§6.4): the mode, the OS proxy and the reachability retry. */
 let proxyController: ProxyController | null = null
 let bus: EventBus | null = null
@@ -85,7 +92,17 @@ let authInteracted = false
  * avatar cache learns a photo, and walking the cache on each of those would be a
  * filesystem scan for nothing.
  */
-let cacheLimitApplied = false
+/** 缓存上限 is applied once per account per signed-in session (see applyCacheLimit). */
+const cacheLimitApplied = new Set<number>()
+/**
+ * 多账号: the account 添加账号 is signing in. Its login window is bound to that
+ * account (not to the active one); closing it before the client is ready cancels
+ * the add and drops the row, leaving the account on screen untouched.
+ */
+let pendingLogin: { accountId: number } | null = null
+/** 多账号: republishes the account list from the window layer (bootstrap owns it). */
+let refreshAccounts: (() => void) | null = null
+
 
 loadDotEnv()
 
@@ -203,21 +220,81 @@ async function bootstrap(): Promise<void> {
   })
   proxyController = controller
 
-  // No apply: the adapter below is created with this answer.
+  // No apply: the account clients below are created with this answer.
   const initialProxy = (await controller.resolve({ apply: false })).active
 
-  const createdAdapter = createAdapter({
+  const sessionOverride = process.env['WEGRAM_TDLIB_DIR']?.trim()
+
+  /**
+   * 多账号: every account's client reports here.
+   *
+   * The shell holds one account's data, so only the active account may repaint a
+   * window or raise a toast; a background account keeps its snapshots in the
+   * manager until the switcher and its unread badge arrive (P3).
+   */
+  const handleAccountEvent = (accountId: number, event: AdapterEvent): void => {
+    // 缓存上限 is per client and once per signed-in session, so it is applied for
+    // every account — including a background one that signs in later.
+    if (event.type === 'auth') {
+      if (event.state.kind === 'ready') applyCacheLimit(accountId)
+      else cacheLimitApplied.delete(accountId)
+    }
+    // A desktop notification is an OS concern: it never crosses IPC. Any account
+    // may raise one — the toast names the account and its click switches first.
+    if (event.type === 'notification') {
+      const label = accounts?.views().find((view) => view.id === accountId)?.firstName ?? ''
+      notifications?.notify({
+        accountId,
+        accountLabel: label,
+        chatId: event.chatId,
+        messageId: event.messageId,
+        title: event.title,
+        text: event.text,
+        isSilent: event.isSilent,
+        date: event.date,
+        ...(event.topicId === undefined ? {} : { topicId: event.topicId }),
+      })
+      return
+    }
+    // The shell holds one account's data: only the active account may repaint it.
+    // A login window is the exception — it signs in its own account, which may not
+    // be the active one yet, and that account must reach *it* without touching the
+    // shell's windows. So the bypass below is limited to publishing.
+    const isActive = accounts !== null && accountId === accounts.activeIdValue()
+    const signingIn = pendingLogin?.accountId === accountId
+    if (!accounts || (!isActive && !signingIn)) return
+    if (isActive) {
+      // Windows follow authorization, not the renderer: the shell may only exist
+      // while an account is signed in (see syncWindowsToAuth).
+      if (event.type === 'auth') syncWindowsToAuth(event.state)
+      if (event.type === 'connection') lastConnection = event.state
+    }
+    if (bus) publishAdapterEvent(bus, accountId, event)
+  }
+
+  // One TDLib client per account (design doc §15). The manager reads the rows,
+  // creates the clients and activates the one the last run left active.
+  const manager = new AccountManager({
+    userDataDir,
+    uiDb: db,
+    logger,
     ...(apiId > 0 ? { apiId } : {}),
     ...(apiHash ? { apiHash } : {}),
-    userDataDir,
-    initialProxy,
-    initialPreferIpv6: store.get().preferIpv6,
     allowMock: isDev,
     applicationVersion: app.getVersion(),
+    initialProxy,
+    initialPreferIpv6: store.get().preferIpv6,
+    envTestDc: envTestDc(process.env['WEGRAM_TDLIB_TEST_DC']),
+    ...(sessionOverride ? { envSessionDir: sessionOverride } : {}),
+    onEvent: (accountId, event) => handleAccountEvent(accountId, event),
   })
+  accounts = manager
+  manager.load()
+  const createdAdapter = manager.active().adapter
   adapter = createdAdapter
   controller.attach({
-    applyProxy: (config) => createdAdapter.setProxy(config),
+    // The proxy is one decision, but every TDLib client carries its own copy.
+    applyProxy: (config) => manager.setProxy(config),
     testProxy: (config) => createdAdapter.testProxy(config),
   })
   controller.markApplied(initialProxy)
@@ -260,32 +337,15 @@ async function bootstrap(): Promise<void> {
 
   notifications = new NotificationCenter({
     getShellWindow: () => mainWindow,
-    onOpen: openChatAt,
+    onOpen: (target) => {
+      // 多账号: a toast belongs to one account; clicking it means "show me that
+      // account's chat", so the shell switches before it is raised.
+      const runtime = accounts?.find(target.accountId)
+      if (runtime && !accounts?.isActive(target.accountId)) activateAccount(runtime)
+      openChatAt(target)
+    },
     // 设置 → 消息通知's master switch, read per delivery (it is local, ui.db state).
     enabled: () => getDesktopNotifications(db),
-  })
-
-  /** The shell seeds its header from this once (`network:connection`, §7.1). */
-  let lastConnection: ConnectionState = 'connecting'
-
-  adapter.onEvent((event) => {
-    // Windows follow authorization, not the renderer: the shell may only exist
-    // while an account is signed in (see syncWindowsToAuth).
-    if (event.type === 'auth') {
-      syncWindowsToAuth(event.state)
-      // 缓存上限 needs an authorized client, and the shell may open in the same
-      // turn — trimming here is the one moment the ceiling is enforced without
-      // the reader touching 设置 (see applyCacheLimit).
-      if (event.state.kind === 'ready') applyCacheLimit()
-      else cacheLimitApplied = false
-    }
-    if (event.type === 'connection') lastConnection = event.state
-    // A desktop notification is an OS concern: it never crosses IPC.
-    if (event.type === 'notification') {
-      notifications?.notify(event)
-      return
-    }
-    if (bus) publishAdapterEvent(bus, event)
   })
 
   const info: AppInfo = {
@@ -295,49 +355,119 @@ async function bootstrap(): Promise<void> {
     userDataPath: userDataDir,
   }
 
-  registerIpc(
-    createHandlers({
-      adapter,
-      store,
-      uiDb: db,
-      info,
-      proxyController: controller,
-      connection: () => lastConnection,
-      // Every window repaints from here: the shell's native strip, the viewer, the
-      // settings window and the shell renderer (via evt:theme). Missing one is how
-      // "I switched to dark and this window stayed light" happens (design doc §9.11.4).
-      onThemeChange: applyTheme,
-      /**
-       * 发送消息 or 消息字号 changed in the settings window: the shell reads both
-       * from its store, so they are delivered like any other state change.
-       */
-      onSettingsChange: (settings) => bus?.publish('evt:settings', settings),
-      // The login window's 进入 button: the shell takes over, the login window goes.
-      onLoginEnter: () => showMainWindow(storedTheme(db), 'after-ready'),
-      onAuthInteraction: () => {
-        authInteracted = true
-      },
-      /**
-       * 定位到聊天位置: the viewer stays open, the shell comes forward above it and
-       * the renderer opens the conversation on that message.
-       */
-      onLocate: openChatAt,
-      /**
-       * Which conversation the shell is showing, so a toast for that chat can be
-       * suppressed while the window is focused (see NotificationCenter).
-       */
-      setActiveChat: (chatId) => notifications?.setActiveChat(chatId),
-      /**
-       * 数据与存储 deleted cache files. The shell drops every cached
-       * `wx-media://` URL and re-downloads what it is showing; the viewer is a
-       * separate window with its own store, so it starts over instead.
-       */
-      onMediaCleared: () => {
-        bus?.publish('evt:mediaCleared', {})
-        reloadViewer()
-      },
-    }),
-  )
+  /**
+   * 多账号: every channel answers for the account the shell shows, so switching
+   * accounts rebinds this table to the new client instead of threading an
+   * account id through every payload. The switcher's own channels talk to the
+   * manager directly, which is why they survive the rebind.
+   */
+  /**
+   * 多账号: makes `runtime` the account the shell answers for. The client stays
+   * alive; what changes is which adapter the handler table, the windows and the
+   * event stream describe.
+   */
+  function activateAccount(runtime: AccountRuntime): void {
+    adapter = runtime.adapter
+    lastConnection = runtime.connection
+    // The old account's conversation is gone; a toast for that chat must not be
+    // suppressed for the new one.
+    notifications?.clearActiveChat()
+    installHandlers()
+    // 多账号: the list goes first. The shell filters `evt:auth` by its active
+    // account id, so the new account has to be announced before its snapshot or
+    // the header would keep the previous account's name.
+    publishAccountSummary()
+    bus?.publish('evt:auth', runtime.auth, runtime.account.id)
+    // The rail's online line belongs to the account being shown, and the renderer
+    // just cleared its copy along with the account's data.
+    bus?.publish('evt:connection', runtime.connection, runtime.account.id)
+    syncWindowsToAuth(runtime.auth)
+  }
+
+  /**
+   * 多账号: one place publishes the account list and refreshes the tray tooltip, so
+   * the switcher and the notification area can never disagree about the totals.
+   */
+  function publishAccountSummary(): void {
+    if (!accounts) return
+    const views = accounts.views()
+    bus?.publish('evt:accounts', { accounts: views })
+    setTraySummary({
+      accounts: views.length,
+      unread: views.reduce((sum, view) => sum + view.unread, 0),
+      activeName: views.find((view) => view.active)?.firstName ?? '',
+    })
+  }
+  refreshAccounts = publishAccountSummary
+
+  function installHandlers(): void {
+    unregisterIpc()
+    registerIpc(
+      createHandlers({
+        adapter: manager.active().adapter,
+        accounts: manager,
+        onActiveChanged: activateAccount,
+        onAccountsChanged: publishAccountSummary,
+        onOpenLoginFor: openLoginFor,
+        accountForSender: (senderId) => manager.accountForSender(senderId),
+        store,
+        uiDb: db,
+        info,
+        proxyController: controller,
+        connection: () => lastConnection,
+        // Every window repaints from here: the shell's native strip, the viewer, the
+        // settings window and the shell renderer (via evt:theme). Missing one is how
+        // "I switched to dark and this window stayed light" happens (design doc §9.11.4).
+        onThemeChange: applyTheme,
+        /**
+         * 发送消息 or 消息字号 changed in the settings window: the shell reads both
+         * from its store, so they are delivered like any other state change.
+         */
+        onSettingsChange: (settings) => bus?.publish('evt:settings', settings),
+        // The login window's 进入 button: it may be signing in an account that is
+        // not the active one (添加账号), so activation happens here, then the shell
+        // takes over and the login window goes.
+        onLoginEnter: (accountId) => {
+          pendingLogin = null
+          const runtime = accounts?.find(accountId)
+          if (runtime && !accounts?.isActive(accountId)) {
+            accounts?.activate(accountId)
+            activateAccount(runtime)
+          }
+          showMainWindow(storedTheme(db), 'after-ready')
+        },
+        onAuthInteraction: () => {
+          authInteracted = true
+        },
+        /**
+         * 定位到聊天位置: the viewer stays open, the shell comes forward above it and
+         * the renderer opens the conversation on that message.
+         */
+        onLocate: openChatAt,
+        /**
+         * Which conversation the shell is showing, so a toast for that chat can be
+         * suppressed while the window is focused (see NotificationCenter).
+         */
+        setActiveChat: (chatId) => {
+          const active = accounts?.activeIdValue()
+          if (active === undefined) return
+          // The renderer reports the conversation *it* shows, which is the active
+          // account's — the toast filter has to compare both.
+          notifications?.setActiveChat(active, chatId)
+        },
+        /**
+         * 数据与存储 deleted cache files. The shell drops every cached
+         * `wx-media://` URL and re-downloads what it is showing; the viewer is a
+         * separate window with its own store, so it starts over instead.
+         */
+        onMediaCleared: () => {
+          bus?.publish('evt:mediaCleared', {})
+          reloadViewer()
+        },
+      }),
+    )
+  }
+  installHandlers()
 
   // The app starts in the login window, like WeChat: an existing TDLib session
   // lands on the profile step, a fresh one on the phone form. The shell window is
@@ -357,13 +487,13 @@ async function bootstrap(): Promise<void> {
       showViewerWithShell()
     },
   })
+  // The tooltip is built from the account list, which exists before the tray does.
+  publishAccountSummary()
 
-  try {
-    await adapter.start()
-    logger.info(`adapter started: ${adapter.kind}`)
-  } catch (error) {
-    logger.error('adapter failed to start:', error instanceof Error ? error.message : error)
-  }
+  await manager.startAll()
+  logger.info(
+    `${manager.all().length} account(s) running, active ${manager.activeIdValue()}`,
+  )
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) openLoginWindow()
@@ -371,19 +501,25 @@ async function bootstrap(): Promise<void> {
 }
 
 /**
- * 数据与存储 → 缓存上限, applied once per signed-in session. The setting's own write
- * trims immediately (`storage:setLimit`); without this second moment a ceiling
- * chosen once would never matter again and the cache would grow past it forever.
- * `optimizeStorage` needs an authorized client, which is why this hangs off the
- * auth event rather than `bootstrap`.
+ * 数据与存储 → 缓存上限, applied once per account per signed-in session. The
+ * setting's own write trims immediately (`storage:setLimit`); without this second
+ * moment a ceiling chosen once would never matter again and the cache would grow
+ * past it forever. `optimizeStorage` needs an authorized client, which is why this
+ * hangs off the auth event rather than `bootstrap` — and it is per client, so a
+ * background account that signs in later gets its own trim.
  */
-function applyCacheLimit(): void {
-  if (cacheLimitApplied || !adapter || !uiDb) return
-  cacheLimitApplied = true
+function applyCacheLimit(accountId: number): void {
+  if (cacheLimitApplied.has(accountId) || !uiDb) return
+  const runtime = accounts?.find(accountId)
+  if (!runtime) return
+  cacheLimitApplied.add(accountId)
   const bytes = cacheLimitBytes(getCacheLimit(uiDb))
   if (bytes === null) return
-  void adapter.trimStorage(bytes).catch((error: unknown) => {
-    logger.warn('cache limit not applied:', error instanceof Error ? error.message : String(error))
+  void runtime.adapter.trimStorage(bytes).catch((error: unknown) => {
+    logger.warn(
+      `cache limit not applied to account ${accountId}:`,
+      error instanceof Error ? error.message : String(error),
+    )
   })
 }
 
@@ -400,15 +536,59 @@ function applyTheme(theme: 'light' | 'dark'): void {
   bus?.publish('evt:theme', { theme })
 }
 
-/** Opens (or re-focuses) the standalone login window. */
-function openLoginWindow(): void {
+/**
+ * 多账号: 添加账号's window. Records the pending login first, so the same window's
+ * `closed` handler can tell a cancel (not signed in yet → drop the row) from a
+ * finished login.
+ */
+function openLoginFor(accountId: number): void {
+  pendingLogin = { accountId }
+  openLoginWindow(accountId)
+}
+
+/**
+ * Opens (or re-focuses) the standalone login window for one account.
+ *
+ * The window is bound to that account twice: the hash tells the renderer which
+ * `evt:auth` stream to follow, and `manager.bindSender` tells main which client
+ * its `auth:*` calls answer for. Closing it before the client is ready is the
+ * cancel path of 添加账号.
+ */
+function openLoginWindow(accountId = accounts?.activeIdValue()): BrowserWindow | null {
+  if (accountId === undefined) return null
   const existing = getLoginWindow()
   if (existing) {
-    if (existing.isMinimized()) existing.restore()
-    existing.focus()
-    return
+    if (accounts?.accountForSender(existing.webContents.id) === accountId) {
+      if (existing.isMinimized()) existing.restore()
+      existing.focus()
+      return existing
+    }
+    // One login window at a time: serving another account means starting over.
+    existing.close()
   }
-  createLoginWindow(storedTheme(uiDb))
+  const win = createLoginWindow(storedTheme(uiDb), accountId)
+  const senderId = win.webContents.id
+  accounts?.bindSender(senderId, accountId)
+  win.once('closed', () => {
+    accounts?.unbindSender(senderId)
+    cancelPendingLogin(accountId)
+  })
+  return win
+}
+
+/**
+ * 多账号: the login window of an added account was closed before it signed in.
+ * The row goes away and the account the shell was showing is untouched — it was
+ * never deactivated, which is what made this a clean cancel.
+ */
+function cancelPendingLogin(accountId: number): void {
+  if (pendingLogin?.accountId !== accountId) return
+  pendingLogin = null
+  const runtime = accounts?.find(accountId)
+  if (!runtime || runtime.auth.kind === 'ready') return
+  void runtime.adapter.stop()
+  accounts?.remove(accountId)
+  refreshAccounts?.()
 }
 
 /**
@@ -532,7 +712,8 @@ app.on('before-quit', () => {
   destroyTray()
   proxyController?.stop()
   proxyController = null
-  void adapter?.stop()
+  void accounts?.stopAll()
+  accounts = null
   adapter = null
   uiDb?.close()
   uiDb = null

@@ -1264,6 +1264,18 @@ are grouped by the layer that owns the rule; the code comments carry the same fa
   with a fresh link. `setAuthenticationPhoneNumber` is refused in that state and there is no
   cancel call, so the phone fallback restarts the client (`auth:reset` → destroy + new
   client). Do not "optimise" that into a direct phone submit.
+- **`logOut` ends the instance, so 切换账号 / 退出登录 must rebuild the client.** TDLib answers
+  `logOut`, wipes the local database and reports `authorizationStateClosed`; `tdl` destroys its
+  client on that update (pending calls are settled, `close` fires, and the `Closed` update
+  arrives *after* `close`). Measured 2026-11-30 with `close`, which reaches the same state:
+  the answer resolves, then `close`, then a replacement client opens the very same
+  `db`/`files` directories and comes back `Ready` — `spikes/tdlib/close-rebuild.mjs`.
+  The adapter used to send only `logOut`, so that close arrived as "the client died": the
+  login window replaced the profile step with 「Telegram 连接已崩溃」 and stayed there until the
+  app was restarted (the 切换账号 button, and 设置 → 退出登录 after the window swap).
+  `TdlibLifecycle.logout()` now marks the close as expected, drops the reference, returns the
+  boot phase to `starting` and authorization to `idle`, and starts a new client on the same
+  directories — which is what puts the window back on a QR code.
 - **The login window is a real second window.** Before sign-in completes the shell does not
   exist, so closing the login window (× / Alt+F4) quits through `window-all-closed`; after the
   hand-over the shell is the only window, and signing out recreates the login window *before*
@@ -1773,8 +1785,43 @@ sign to merge them.
 5. **删除聊天** — confirm "local removal only" (`deleteChatHistory`), never "for everyone".
 6. **Pinned-message bar** — WeChat has none; the bar is built and unreviewed.
 7. **Calls / secret chats** — stay out of v1; only the wording of the reason changes (§7.4).
-8. **Multi-account** — v2; the session dir is already shaped `tdlib/<accountId>/`, and the
-   adapter does not model it (the login window has no account picker).
+8. **Multi-account** — v2. **Foundation landed 2026-11-30**: protocol `Account` +
+   `accounts:list/switch/add/logout/remove`, `accountId` on every account-scoped event
+   (one `seq` counter for the process), `ui.db` keyed by account (a v1 store migrates to
+   account 1 / `tdlib/default`), and `main/accounts/` starting one TDLib client per row
+   with `WEGRAM_TDLIB_DIR` / `WEGRAM_TDLIB_TEST_DC` scoped to account 1.
+   **Switcher landed 2026-11-30**: the rail menu lists the accounts (✓ = shown),
+   添加账号 creates a row + client and opens its login window, switching remounts the
+   shell (`switchSession` keeps info/theme/sendKey/messageSize), 退出当前账号 moves to
+   another account before tearing it down, and the IPC table rebinds to the new
+   client instead of carrying an account id per payload. Still open: per-account
+   and a mock identity per account (the second mock row is labelled 账号 N).
+   **Unread + notifications landed 2026-11-30**: each account's unread is folded from its
+   own chat ops (`accounts/unread.ts`) and painted on its switcher row; a background
+   account's toast names it in the title, and the click activates that account before
+   locating the chat. 缓存上限 is applied per account (`applyCacheLimit(accountId)`).
+   **P4 landed 2026-11-30**: three accounts max (`MAX_ACCOUNTS` in
+   `main/accounts/manager.ts`, refused by `accounts:add`), the tray tooltip names the
+   account shown plus the total unread, and `accounts:remove` refuses the active account
+   and any signed-in one (deleting the row first would orphan that TDLib session).
+   **Login windows are bound to their account (2026-11-30).** The router hands every
+   handler the calling window (`IpcContext.senderId`), and `AccountManager` maps a login
+   window's id to the account it signs in; `auth:*` / `boot:state` / `login:enter` therefore
+   answer for that account, not for the active one. The account id also rides in the hash
+   (`#login/<id>`) so the window drops the other accounts' broadcast `evt:auth` /
+   `evt:boot`. Consequences: 添加账号 **no longer deactivates the current account** — the
+   shell keeps showing it while the QR window is open, 进入 switches to the new one, and
+   closing that window before it signs in cancels cleanly (client stopped, row deleted).
+   Two failure modes this batch fixed: the signing-in account's auth events were driving
+   `syncWindowsToAuth` (which closed the shell), and `rememberProfile` re-inserted a
+   cancelled row through its upsert once the mock's QR timer fired.
+   `accounts:switch` refuses a row whose login never finished, and the switcher offers
+   删除 for such leftovers (`signedIn` on the DTO); the second mock account is labelled
+   账号 N because both fixtures share one identity.
+   **Tray badge (2026-11-30)**: the unread dot is drawn into the icon itself
+   (`main/tray-badge.ts`, `toBitmap` → dots → `createFromBitmap`) because the
+   notification area has no badge API; both variants are built once and swapped.
+   The count stays in the tooltip — 16 px cannot show a legible number.
 
 ### 9.3 话题(论坛群): protocol + adapter landed, UI pending
 

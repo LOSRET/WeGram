@@ -24,7 +24,7 @@ const LOGIN_TITLE = 'WeGram'
 
 let loginWindow: BrowserWindow | null = null
 
-export function createLoginWindow(theme: 'light' | 'dark'): BrowserWindow {
+export function createLoginWindow(theme: 'light' | 'dark', accountId: number): BrowserWindow {
   const win = createAppWindow({
     width: LOGIN_WINDOW_W,
     height: LOGIN_WINDOW_H,
@@ -32,7 +32,11 @@ export function createLoginWindow(theme: 'light' | 'dark'): BrowserWindow {
     backgroundColor: theme === 'dark' ? '#1e1e1f' : '#fafafa',
     title: LOGIN_TITLE,
     frameless: true,
-    hash: 'login',
+    // 多账号: the account this window signs in travels in the hash, so the
+    // renderer can drop the other accounts' auth events (the broadcast carries
+    // every account's) while its `auth:*` calls are routed by window in main.
+    // A path segment, not a query: `loadFile`'s hash keeps `/` intact.
+    hash: `login/${accountId}`,
   })
 
   loginWindow = win

@@ -16,6 +16,11 @@ export interface LoginFlow {
   value: string
   setValue: (next: string) => void
   busy: boolean
+  /**
+   * 切换账号 is its own busy state: the profile step's green button belongs to
+   * 进入 WeGram and must not claim to be entering while the account is leaving.
+   */
+  switching: boolean
   error: string | null
   setError: (next: string | null) => void
   step: LoginStep
@@ -53,6 +58,14 @@ export interface LoginFlow {
  * Renderer half of `main/login-window.ts`. The window owns no chat state: it
  * only follows auth events, so the two windows never both hydrate the chat store.
  */
+/** 多账号: the account this window was opened for (`#login/3`), `null` otherwise. */
+function loginAccountId(): number | null {
+  const segment = window.location.hash.split('/')[1]
+  if (segment === undefined) return null
+  const id = Number(segment)
+  return Number.isInteger(id) && id > 0 ? id : null
+}
+
 export function useLoginFlow(): LoginFlow {
   /** `null` until `auth:state` answers: the form must not flash before we know. */
   const [auth, setAuth] = useState<AuthState | null>(null)
@@ -62,6 +75,7 @@ export function useLoginFlow(): LoginFlow {
   const [mode, setMode] = useState<LoginMode>('qr')
   const [value, setValue] = useState('')
   const [busy, setBusy] = useState(false)
+  const [switching, setSwitching] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [slowQr, setSlowQr] = useState(false)
   const inputRef = useRef<HTMLInputElement | null>(null)
@@ -76,11 +90,19 @@ export function useLoginFlow(): LoginFlow {
 
   useEffect(() => {
     let alive = true
+    /**
+     * 多账号: this window signs in one account (`#login?account=3`). Every account's
+     * auth/boot events are broadcast, so the window has to drop the others — the
+     * shell's account would otherwise drive the QR screen.
+     */
+    const accountId = loginAccountId()
     const unsubscribe = window.tg.on('evt:auth', (event) => {
+      if (accountId !== null && event.accountId !== accountId) return
       sawAuthEvent.current = true
       setAuth(event.payload)
     })
     const unsubscribeBoot = window.tg.on('evt:boot', (event) => {
+      if (accountId !== null && event.accountId !== accountId) return
       sawBootEvent.current = true
       setBoot(event.payload)
     })
@@ -204,8 +226,10 @@ export function useLoginFlow(): LoginFlow {
 
   /** 切换账号: sign out, which returns the window to the QR screen. */
   const switchAccount = async (): Promise<void> => {
-    if (busy) return
-    setBusy(true)
+    if (busy || switching) return
+    // Not `busy`: that flag owns 进入 WeGram's 「正在进入…」 label, and a sign-out is a
+    // different action — the footer link says 「正在切换…」 instead (2026-11-30).
+    setSwitching(true)
     setError(null)
     try {
       await invoke('auth:logout')
@@ -214,7 +238,7 @@ export function useLoginFlow(): LoginFlow {
     } catch (cause) {
       setError(errorMessage(cause))
     } finally {
-      setBusy(false)
+      setSwitching(false)
     }
   }
 
@@ -270,6 +294,7 @@ export function useLoginFlow(): LoginFlow {
     value,
     setValue,
     busy,
+    switching,
     error,
     setError,
     step,

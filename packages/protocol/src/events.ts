@@ -1,5 +1,6 @@
 import { z } from 'zod'
 
+import { accountListSchema } from './account'
 import { bootStateSchema } from './boot'
 import { chatOpSchema } from './chat'
 import { authStateSchema, connectionStateSchema, userAvatarSchema } from './dto'
@@ -21,7 +22,25 @@ import { appErrorSchema } from './errors'
  */
 
 /** Every event main pushes to the renderer is sequenced, so gaps are detectable (§7.2). */
-const envelope = <S extends z.ZodType>(payload: S) => z.object({ seq: z.number().int(), payload })
+const globalEnvelope = <S extends z.ZodType>(payload: S) =>
+  z.object({ seq: z.number().int(), payload })
+
+/**
+ * 多账号: an event that belongs to one account carries its id beside the
+ * sequence number.
+ *
+ * The counter stays one per process (`main/telegram/updates.ts`), so a hole is
+ * still a hole regardless of which account produced the neighbours: the shell
+ * tracks `seq` before it looks at `accountId`, and only then drops an event that
+ * belongs to another account. Splitting the counter per account would make every
+ * window see permanent holes.
+ */
+const accountEnvelope = <S extends z.ZodType>(payload: S) =>
+  z.object({
+    seq: z.number().int(),
+    accountId: z.number().int().positive(),
+    payload,
+  })
 
 export const eventChannels = [
   'evt:auth',
@@ -84,23 +103,60 @@ export const eventChannels = [
    * from it; a manual change answers its own IPC call instead.
    */
   'evt:proxy',
+  /**
+   * 多账号: the account list changed in a way the switcher draws — an account was
+   * added, removed, logged out, activated, or its unread total moved. The shell
+   * repaints the switcher from it; no other channel carries account metadata.
+   */
+  'evt:accounts',
 ] as const
 
 export type EventChannel = (typeof eventChannels)[number]
 
+/**
+ * The channels that belong to one account. Everything else describes the app as a
+ * whole (theme, proxy, the Mini App window's chrome) and is addressed to every
+ * window.
+ */
+export const accountScopedEvents = [
+  'evt:auth',
+  'evt:boot',
+  'evt:connection',
+  'evt:chats',
+  'evt:messages',
+  'evt:avatars',
+  'evt:status',
+  'evt:typing',
+  'evt:file',
+  'evt:stickerSets',
+  'evt:topics',
+] as const
+
+export type AccountScopedEventChannel = (typeof accountScopedEvents)[number]
+/** An event channel that is delivered to every window. */
+export type GlobalEventChannel = Exclude<EventChannel, AccountScopedEventChannel>
+
+export function isAccountScoped(channel: EventChannel): channel is AccountScopedEventChannel {
+  return (accountScopedEvents as readonly EventChannel[]).includes(channel)
+}
+
 export const eventSchemas = {
-  'evt:auth': envelope(authStateSchema),
-  'evt:boot': envelope(bootStateSchema),
-  'evt:connection': envelope(connectionStateSchema),
-  'evt:theme': envelope(z.object({ theme: z.enum(['light', 'dark']) })),
-  'evt:settings': envelope(
+  'evt:auth': accountEnvelope(authStateSchema),
+  'evt:boot': accountEnvelope(bootStateSchema),
+  'evt:connection': accountEnvelope(connectionStateSchema),
+  'evt:theme': globalEnvelope(z.object({ theme: z.enum(['light', 'dark']) })),
+  'evt:settings': globalEnvelope(
     z.object({ sendKey: sendKeySchema, messageTextSize: messageTextSizeSchema }),
   ),
-  'evt:chats': envelope(z.object({ ops: z.array(chatOpSchema) })),
-  'evt:messages': envelope(z.object({ chatId: z.number().int(), ops: z.array(messageOpSchema) })),
-  'evt:avatars': envelope(z.object({ avatars: z.array(userAvatarSchema) })),
-  'evt:status': envelope(z.object({ userId: z.number().int(), status: peerStatusSchema })),
-  'evt:typing': envelope(
+  'evt:chats': accountEnvelope(z.object({ ops: z.array(chatOpSchema) })),
+  'evt:messages': accountEnvelope(
+    z.object({ chatId: z.number().int(), ops: z.array(messageOpSchema) }),
+  ),
+  'evt:avatars': accountEnvelope(z.object({ avatars: z.array(userAvatarSchema) })),
+  'evt:status': accountEnvelope(
+    z.object({ userId: z.number().int(), status: peerStatusSchema }),
+  ),
+  'evt:typing': accountEnvelope(
     z.object({
       chatId: z.number().int(),
       userId: z.number().int(),
@@ -108,7 +164,7 @@ export const eventSchemas = {
       until: z.number(),
     }),
   ),
-  'evt:file': envelope(
+  'evt:file': accountEnvelope(
     z.object({
       fileId: z.number().int(),
       downloaded: z.number(),
@@ -120,19 +176,19 @@ export const eventSchemas = {
       completed: z.boolean().optional(),
     }),
   ),
-  'evt:stickerSets': envelope(z.object({})),
+  'evt:stickerSets': accountEnvelope(z.object({})),
   /**
    * 话题 (design doc §9.12). `ops` are whole rows a write returned (a topic read);
    * with no `ops` the update is a half object and the list re-reads its page.
    */
-  'evt:topics': envelope(
+  'evt:topics': accountEnvelope(
     z.object({
       chatId: z.number().int(),
       ops: z.array(topicOpSchema).optional(),
     }),
   ),
-  'evt:mediaCleared': envelope(z.object({})),
-  'evt:locate': envelope(
+  'evt:mediaCleared': globalEnvelope(z.object({})),
+  'evt:locate': globalEnvelope(
     z.object({
       chatId: z.number().int(),
       messageId: z.number().int(),
@@ -140,10 +196,11 @@ export const eventSchemas = {
       topicId: z.number().int().positive().optional(),
     }),
   ),
-  'evt:miniappControls': envelope(miniAppControlsSchema),
-  'evt:miniappMenu': envelope(miniAppMenuSchema),
-  'evt:error': envelope(appErrorSchema),
-  'evt:proxy': envelope(proxyStateSchema),
+  'evt:miniappControls': globalEnvelope(miniAppControlsSchema),
+  'evt:miniappMenu': globalEnvelope(miniAppMenuSchema),
+  'evt:error': globalEnvelope(appErrorSchema),
+  'evt:proxy': globalEnvelope(proxyStateSchema),
+  'evt:accounts': globalEnvelope(z.object({ accounts: accountListSchema })),
 } satisfies Record<EventChannel, z.ZodType>
 
 export type EventEnvelope<C extends EventChannel> = z.output<(typeof eventSchemas)[C]>

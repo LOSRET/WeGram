@@ -64,6 +64,26 @@
    `last_message.id + 1`, and read marking must use `getChat`'s `last_message.id`
    directly. See `docs/HANDOFF.md` §6.1.
 
+## Spike 3 结果:关掉的 client 留下了什么(2026-11-30)
+
+**结论:通过。`logOut` / `close` 都让 TDLib 结束实例,`tdl` 随即销毁自己的 client;随后在同一
+`db`/`files` 目录上新建 client 可以正常 `Ready` —— 这正是「切换账号 / 退出登录」应当做的重建。**
+
+脚本:`close-rebuild.mjs`(在 `test-data` 的**副本**上跑,不碰其它脚本用的那份 session;用 `close`
+而不是 `logOut`,因为两者都走到 `authorizationStateClosed`,而 `close` 不会把测试账号签出)。
+
+| 验证 | 结果 |
+|---|---|
+| `tdl` 在 `authorizationStateClosed` 上销毁 client | ✅ `close` 事件先触发,`authorizationStateClosed` 更新在其**之后**到达(tdl 的 `_handleUpdate` 先 `_handleClose()` 再 emit update) |
+| 挂起请求的下场 | ✅ `invoke({_: 'close'})` 366 ms 内正常 resolve;之后 `isClosed() === true`,再用这个 client 会抛 `A closed client cannot be reused` |
+| 同一目录重建 | ✅ 新 client `WaitTdlibParameters → Ready`,`getMe` 仍是同一账号(`5002255808`) |
+| 代理 | 本机直连也能到 `Ready`(session 从本地库恢复),`addProxy` 后重连走 `ConnectingToProxy → Updating → Ready`;TDLib 1.8.70 的 `addProxy` 形状是 `{ proxy: { _: 'proxy', server, port, type }, enable, comment }`,扁平的老形状答 `Proxy must be non-empty` |
+
+**对实现的影响:** 应用原先只发一条 `logOut`,于是这次**预期内**的关闭被 `lifecycle.ts` 判成崩溃
+(`BootState.crashed`),登录窗口显示「Telegram 连接已崩溃」且不再恢复;而 `this.client` 仍指着已销毁的
+实例,后续任何调用都会抛错。现在的 `TdlibLifecycle.logout()` 把关闭记为预期、丢弃引用、
+`boot → starting`、`auth → idle`,并在原目录上重建 client —— 详见 `docs/HANDOFF.md` §6 的登录条目。
+
 ## 对项目的四个前置结论(打包阶段务必照做)
 
 1. **DLL 必须从 asar 里解出来。** `tdjson.dll` 不能从 `app.asar` 内被 `LoadLibrary` 加载。
@@ -83,4 +103,5 @@ cd spikes\tdlib
 npm install tdl prebuilt-tdlib
 node probe.mjs
 node probe2-init.mjs
+node close-rebuild.mjs   # test-DC 副本:关闭 → 重建同一个目录(见 Spike 3)
 ```

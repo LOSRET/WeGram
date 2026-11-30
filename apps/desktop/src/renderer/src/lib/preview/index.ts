@@ -1,4 +1,5 @@
 import type {
+  Account,
   AppSettings,
   CacheLimit,
   ChatPinnedMessage,
@@ -283,6 +284,14 @@ async function handle(channel: InvokeChannel, payload: unknown): Promise<unknown
   switch (channel) {
     case 'app:info':
       return info
+    /**
+     * 多账号 in the browser preview is one fixture account: the preview fakes a
+     * single renderer session and has no client manager to switch between.
+     */
+    case 'accounts:list':
+      return previewAccounts(auth)
+    case 'accounts:switch':
+      return { auth, accounts: previewAccounts(auth) }
     case 'auth:state':
       return auth
     // The preview never has a client to start; the login window is already past
@@ -792,6 +801,26 @@ async function handle(channel: InvokeChannel, payload: unknown): Promise<unknown
     default:
       throw { code: 'not_implemented', message: `${channel} is not wired in the browser preview` }
   }
+}
+
+/** The one account a browser-preview session can stand for. */
+function previewAccounts(auth: AuthState): Account[] {
+  const ready = auth.kind === 'ready' ? auth.me : null
+  return [
+    {
+      id: 1,
+      dir: 'default',
+      firstName: ready?.firstName ?? '本地',
+      ...(ready?.lastName === undefined ? {} : { lastName: ready.lastName }),
+      ...(ready?.username === undefined ? {} : { username: ready.username }),
+      ...(ready?.phone === undefined ? {} : { phone: ready.phone }),
+      unread: 0,
+      muted: false,
+      active: true,
+      signedIn: ready !== null,
+      kind: 'mock',
+    },
+  ]
 }
 
 export function installPreviewBridge(): void {

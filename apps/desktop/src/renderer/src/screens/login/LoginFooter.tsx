@@ -9,6 +9,7 @@ export function LoginFooter({
   qrPending,
   phoneEntry,
   busy,
+  switching,
   onSwitchAccount,
   onSwitchToPhone,
   onShowQr,
@@ -19,6 +20,8 @@ export function LoginFooter({
   qrPending: boolean
   phoneEntry: boolean
   busy: boolean
+  /** 切换账号 in flight — the link carries that feedback itself. */
+  switching: boolean
   onSwitchAccount: () => void
   onSwitchToPhone: () => void
   onShowQr: () => void
@@ -31,10 +34,10 @@ export function LoginFooter({
           <button
             className="wx-login__link"
             type="button"
-            disabled={busy}
+            disabled={busy || switching}
             onClick={onSwitchAccount}
           >
-            切换账号
+            {switching ? '正在切换…' : '切换账号'}
           </button>
           <span className="wx-login__sep" aria-hidden="true" />
         </>

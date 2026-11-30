@@ -5,6 +5,7 @@ import { AppError, RECENT_EMOJI_LIMIT } from '@wegram/protocol'
 import type { AppInfo, ConnectionState, MessageTextSize, SendKey } from '@wegram/protocol'
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, nativeImage, shell } from 'electron'
 
+import { FIRST_ACCOUNT_ID } from '../accounts/ids'
 import { canLaunchAtLogin, getLaunchAtLogin, setLaunchAtLogin } from '../autostart'
 import { closeLoginWindow } from '../login-window'
 import { drop, hold } from '../media/leases'
@@ -14,11 +15,7 @@ import { createMiniAppBiometry } from '../mini-app-biometry'
 import { resolveProxySecrets, toStoredProxy } from '../proxy'
 import type { ProxyController } from '../proxy-controller'
 import { closeQrWindow, getQrWindow, openQrWindow, qrTarget } from '../qr-window'
-import {
-  closeReportWindow,
-  openReportWindow,
-  reportWindowState,
-} from '../report-window'
+import { closeReportWindow, openReportWindow, reportWindowState } from '../report-window'
 import { instantViewWindowState, openInstantViewWindow } from '../instant-view-window'
 import {
   miniAppMenuState,
@@ -30,6 +27,8 @@ import {
   requestMiniAppClose,
   showMiniAppMenu,
 } from '../mini-app-window'
+import { MAX_ACCOUNTS } from '../accounts/manager'
+import type { AccountManager, AccountRuntime } from '../accounts/manager'
 import type { SettingsStore } from '../store/settings'
 import type { UiDatabase } from '../store/ui-db'
 import type { TelegramAdapter } from '../telegram/adapter'
@@ -62,6 +61,22 @@ import type { IpcHandlerMap } from './router'
 
 export interface HandlerDeps {
   adapter: TelegramAdapter
+  /** 多账号: the account list and the rows the switcher paints. */
+  accounts: AccountManager
+  /**
+   * The account the shell shows changed. Main rebinds the IPC handlers to the new
+   * client, switches the windows and republishes `evt:auth` / `evt:accounts`.
+   */
+  onActiveChanged?: (runtime: AccountRuntime) => void
+  /** An account row changed without the activation changing (logout, remove). */
+  onAccountsChanged?: () => void
+  /** A freshly added account needs its own login window. */
+  onOpenLoginFor?: (accountId: number) => void
+  /**
+   * 多账号: which account a window's auth calls belong to. The login window is
+   * bound to the account it signs in; every other window uses the active one.
+   */
+  accountForSender?: (senderId: number) => number | undefined
   store: SettingsStore
   uiDb: UiDatabase
   info: AppInfo
@@ -80,7 +95,7 @@ export interface HandlerDeps {
    * Opens the shell window and dismisses the login window. Called by the login
    * window's 进入 button; the caller guards that authorization finished.
    */
-  onLoginEnter: () => void
+  onLoginEnter: (accountId: number) => void
   /**
    * Marks that this run's sign-in was user-driven. The shell opens by itself
    * when such a login completes; only a session restored at startup stops on
@@ -113,6 +128,11 @@ export interface HandlerDeps {
  */
 export function createHandlers({
   adapter,
+  accounts,
+  onActiveChanged,
+  onAccountsChanged,
+  onOpenLoginFor,
+  accountForSender,
   store,
   uiDb,
   info,
@@ -127,6 +147,17 @@ export function createHandlers({
   onMediaCleared,
 }: HandlerDeps): IpcHandlerMap {
   const biometry = createMiniAppBiometry(uiDb)
+  /**
+   * 多账号: the shell's drafts and reading positions belong to the account it is
+   * showing. Until the account manager lands there is exactly one account, the
+   * directory the single-account build wrote (main/accounts/ids.ts).
+   */
+  const uiAccount = FIRST_ACCOUNT_ID
+  /** The account a window's `auth:*` calls answer for (see HandlerDeps). */
+  const accountIdFor = (senderId: number): number =>
+    accountForSender?.(senderId) ?? accounts.activeIdValue()
+  const adapterFor = (senderId: number): TelegramAdapter =>
+    accounts.find(accountIdFor(senderId))?.adapter ?? adapter
   /**
    * The viewer's own downloads (open / save / copy / reveal) outrank the
    * transcript's background fetches, so the file the reader is acting on wins.
@@ -166,49 +197,124 @@ export function createHandlers({
      * exist until this lands. A stale click (authorization lost in the meantime)
      * is refused rather than opening an empty shell.
      */
-    'login:enter': () => {
-      if (adapter.getAuthState().kind !== 'ready') {
+    'login:enter': (_payload, context) => {
+      const accountId = accountIdFor(context.senderId)
+      if (adapterFor(context.senderId).getAuthState().kind !== 'ready') {
         throw new AppError('auth_required', '还没有完成登录')
       }
-      onLoginEnter()
+      onLoginEnter(accountId)
     },
     'login:close': () => {
       closeLoginWindow()
     },
 
-    'auth:state': () => adapter.getAuthState(),
-    'boot:state': () => adapter.getBootState(),
-    'auth:start': (payload) => {
+    /*
+     * 多账号: the auth block answers for the calling window's account. A login
+     * window is bound to the account it signs in (accounts/add opens one), so
+     * 添加账号 never has to make the new client active — the shell keeps showing
+     * the account the reader was on.
+     */
+    'auth:state': (_payload, context) => adapterFor(context.senderId).getAuthState(),
+    'boot:state': (_payload, context) => adapterFor(context.senderId).getBootState(),
+    'auth:start': (payload, context) => {
       onAuthInteraction()
-      return adapter.submitPhone(payload.phone)
+      return adapterFor(context.senderId).submitPhone(payload.phone)
     },
-    'auth:code': (payload) => {
+    'auth:code': (payload, context) => {
       onAuthInteraction()
-      return adapter.submitCode(payload.code)
+      return adapterFor(context.senderId).submitCode(payload.code)
     },
-    'auth:password': (payload) => {
+    'auth:password': (payload, context) => {
       onAuthInteraction()
-      return adapter.submitPassword(payload.password)
+      return adapterFor(context.senderId).submitPassword(payload.password)
     },
-    'auth:signup': (payload) => {
+    'auth:signup': (payload, context) => {
       onAuthInteraction()
-      return adapter.signUp(payload)
+      return adapterFor(context.senderId).signUp(payload)
     },
-    'auth:qr': () => {
+    'auth:qr': (_payload, context) => {
       onAuthInteraction()
-      return adapter.requestQrCode()
+      return adapterFor(context.senderId).requestQrCode()
     },
-    'auth:reset': () => {
+    'auth:reset': (_payload, context) => {
       onAuthInteraction()
-      return adapter.restartAuth()
+      return adapterFor(context.senderId).restartAuth()
     },
-    'auth:logout': async () => {
+    'auth:logout': async (_payload, context) => {
       // 设置 draws the account that is leaving; it must not stay up showing an
       // identity that no longer exists (design doc §9.11.5).
       closeSettingsWindow()
-      await adapter.logout()
+      await adapterFor(context.senderId).logout()
     },
-    'auth:me': () => adapter.me(),
+    'auth:me': (_payload, context) => adapterFor(context.senderId).me(),
+
+    'accounts:list': () => accounts.views(),
+    /**
+     * 切换账号 is a pointer move, not a login: the target client stays alive, so
+     * the answer is its authorization snapshot plus the refreshed list. Main
+     * rebinds the handlers first, because every channel below `adapter` must now
+     * answer for the new account.
+     */
+    'accounts:switch': (payload) => {
+      const target = accounts.find(payload.id)
+      if (!target) throw new AppError('internal', '账号不存在')
+      // A row whose login never finished has no shell to show; 添加账号 owns that
+      // path (its window is bound to the account), so a switch refuses instead of
+      // landing the shell on an idle client.
+      if (target.auth.kind !== 'ready') {
+        throw new AppError('internal', '该账号还没有完成登录')
+      }
+      const runtime = accounts.activate(payload.id)
+      onActiveChanged?.(runtime)
+      return { auth: runtime.auth, accounts: accounts.views() }
+    },
+    /**
+     * 添加账号: a new row and its client, with a login window bound to it. The
+     * account is *not* activated — the shell keeps showing the one the reader is
+     * on, and 进入 in that window switches to the new account.
+     */
+    'accounts:add': async () => {
+      if (accounts.all().length >= MAX_ACCOUNTS) {
+        throw new AppError('internal', `最多只能同时登录 ${MAX_ACCOUNTS} 个账号`)
+      }
+      const runtime = await accounts.add()
+      onOpenLoginFor?.(runtime.account.id)
+      return { id: runtime.account.id }
+    },
+    /**
+     * 退出该账号: moves the shell to another account *before* tearing this client
+     * down, so the `closed` that `logOut` produces belongs to a background
+     * account and cannot replace the window that now shows someone else. The row
+     * stays, because the same account can sign in again.
+     */
+    'accounts:logout': async (payload) => {
+      const runtime = accounts.find(payload.id)
+      if (!runtime) throw new AppError('internal', '账号不存在')
+      const fallback = accounts.isActive(payload.id) ? accounts.firstOther(payload.id) : undefined
+      if (fallback) {
+        accounts.activate(fallback.account.id)
+        onActiveChanged?.(fallback)
+      }
+      await runtime.adapter.logout()
+      onAccountsChanged?.()
+      return { auth: accounts.active().auth, accounts: accounts.views() }
+    },
+    /**
+     * Drops a row whose login never finished (an abandoned 添加账号). A signed-in
+     * account has a TDLib session on disk, so it is only removable through
+     * 退出该账号 — deleting the row first would orphan that session.
+     */
+    'accounts:remove': async (payload) => {
+      const runtime = accounts.find(payload.id)
+      if (!runtime) return accounts.views()
+      if (accounts.isActive(payload.id)) throw new AppError('internal', '不能删除正在使用的账号')
+      if (runtime.auth.kind === 'ready') {
+        throw new AppError('internal', '已登录的账号请先退出再删除')
+      }
+      await runtime.adapter.stop()
+      accounts.remove(payload.id)
+      return accounts.views()
+    },
 
     'chats:list': (payload) => adapter.listChats(payload),
     'chats:prefetchAvatars': (payload) => adapter.prefetchChatAvatars(payload.chatIds),
@@ -458,6 +564,7 @@ export function createHandlers({
     'ui:saveDraft': (payload) => {
       if (payload.topicId !== undefined) {
         uiDb.saveTopicDraft(
+          uiAccount,
           payload.chatId,
           payload.topicId,
           payload.text.trim().length
@@ -470,6 +577,7 @@ export function createHandlers({
         return
       }
       uiDb.saveDraft(
+        uiAccount,
         payload.chatId,
         payload.text.trim().length
           ? {
@@ -481,11 +589,12 @@ export function createHandlers({
     },
     'ui:getDraft': (payload) =>
       payload.topicId === undefined
-        ? uiDb.getDraft(payload.chatId)
-        : uiDb.getTopicDraft(payload.chatId, payload.topicId),
+        ? uiDb.getDraft(uiAccount, payload.chatId)
+        : uiDb.getTopicDraft(uiAccount, payload.chatId, payload.topicId),
     'ui:saveAnchor': (payload) => {
       if (payload.topicId !== undefined) {
         uiDb.saveTopicAnchor(
+          uiAccount,
           payload.chatId,
           payload.topicId,
           payload.messageId,
@@ -494,6 +603,7 @@ export function createHandlers({
         return
       }
       uiDb.saveScrollAnchor(
+        uiAccount,
         payload.chatId,
         payload.messageId,
         payload.messageId === null ? 0 : payload.offset,
@@ -501,17 +611,19 @@ export function createHandlers({
     },
     'ui:getAnchor': (payload) =>
       payload.topicId === undefined
-        ? uiDb.getScrollAnchor(payload.chatId)
-        : uiDb.getTopicAnchor(payload.chatId, payload.topicId),
+        ? uiDb.getScrollAnchor(uiAccount, payload.chatId)
+        : uiDb.getTopicAnchor(uiAccount, payload.chatId, payload.topicId),
     'ui:saveCommentAnchor': (payload) => {
       uiDb.saveCommentAnchor(
+        uiAccount,
         payload.chatId,
         payload.messageId,
         payload.anchorMessageId,
         payload.offset,
       )
     },
-    'ui:getCommentAnchor': (payload) => uiDb.getCommentAnchor(payload.chatId, payload.messageId),
+    'ui:getCommentAnchor': (payload) =>
+      uiDb.getCommentAnchor(uiAccount, payload.chatId, payload.messageId),
     'ui:getRecentEmoji': () => readRecentEmoji(uiDb),
     'ui:saveRecentEmoji': (payload) => {
       uiDb.setSetting(RECENT_EMOJI_KEY, JSON.stringify(payload.emoji.slice(0, RECENT_EMOJI_LIMIT)))

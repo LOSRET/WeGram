@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 
 import { DATA_DEFAULTS } from './initialState'
+import { createAccountsSlice } from './slices/accounts'
 import { createAuthSlice } from './slices/auth'
 import { createAvatarsSlice } from './slices/avatars'
 import { createChatsSlice } from './slices/chats'
@@ -25,6 +26,7 @@ export const useAppStore = create<AppState>()((set, get, api) => ({
   ...DATA_DEFAULTS,
 
   ...createAuthSlice(set, get, api),
+  ...createAccountsSlice(set, get, api),
   ...createChatsSlice(set, get, api),
   ...createTopicsSlice(set, get, api),
   ...createMessagesSlice(set, get, api),

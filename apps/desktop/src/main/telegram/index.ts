@@ -3,14 +3,12 @@ import { join } from 'node:path'
 import { MockAdapter } from '@wegram/mock-adapter'
 import type { ProxyConfig } from '@wegram/protocol'
 
+import { envTestDc } from '../accounts/dirs'
 import { probeImageSize } from '../media/image-size'
 import { registerMediaFile } from '../media/registry'
 import { probeVideoMeta } from '../media/video-meta'
 import type { TelegramAdapter } from './adapter'
 import { TdlibAdapter } from './tdlib'
-
-/** `WEGRAM_TDLIB_TEST_DC` accepts 1/true/yes/on, like the other dev switches. */
-const TEST_DC_ON = /^(1|true|yes|on)$/i
 
 export interface CreateAdapterOptions {
   apiId?: number
@@ -27,6 +25,14 @@ export interface CreateAdapterOptions {
   allowMock: boolean
   /** Reported to Telegram as `application_version`; main passes app.getVersion(). */
   applicationVersion?: string
+  /**
+   * 多账号: this account's session directory (`userData/tdlib/<dir>`, or the
+   * `WEGRAM_TDLIB_DIR` override). The account manager always passes it; a caller
+   * that leaves it out keeps the single-account path below.
+   */
+  sessionDir?: string
+  /** TDLib's `use_test_dc` for this session; absent reads the dev switch. */
+  useTestDc?: boolean
 }
 
 /**
@@ -60,8 +66,13 @@ export function createAdapter(options: CreateAdapterOptions): TelegramAdapter {
     // space where sending, editing and deleting cannot reach a real chat. The
     // session is its own directory — a test-DC client cannot open the
     // production database, and a real session must never be touched by accident.
-    const testDc = TEST_DC_ON.test(process.env['WEGRAM_TDLIB_TEST_DC']?.trim() ?? '')
-    const sessionDir = override || join(options.userDataDir, 'tdlib', testDc ? 'test' : 'default')
+    //
+    // The account manager resolves both of these per account (accounts/dirs.ts)
+    // and passes them in; the fallbacks here are the single-account path that
+    // scripts and tests still call.
+    const testDc = options.useTestDc ?? envTestDc(process.env['WEGRAM_TDLIB_TEST_DC'])
+    const sessionDir =
+      options.sessionDir ?? override ?? join(options.userDataDir, 'tdlib', testDc ? 'test' : 'default')
     return new TdlibAdapter({
       apiId: options.apiId,
       apiHash: options.apiHash,

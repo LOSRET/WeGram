@@ -15,7 +15,9 @@ app-window.ts       the ONE BrowserWindow factory (security webPreferences, rout
                     centerOnDisplay, showWhenReady) and repaintWindowChrome (background +
                     title strip after a theme switch)
 windows.ts          the shell window: geometry, theme repaint, minimize↔viewer wiring
-login-window.ts     the frameless 280×373 login BrowserWindow (#login), close/refocus
+login-window.ts     the frameless 280×373 login BrowserWindow (#login/<accountId>),
+                    close/refocus; the hash names the account it signs in, and main binds
+                    its webContents to that account (see accounts/ and ipc/router.ts)
 viewer.ts           the 图片和视频 window; unowned on purpose (see below), pins/hides it
 settings-window.ts  the 设置 window: frameless 640×558, NOT parented (design doc §9.11);
                     the shell's close, 退出登录 and before-quit close it explicitly
@@ -65,10 +67,33 @@ notifications.ts    desktop toasts from TDLib's notification stream; suppresses 
 autostart.ts        设置 → 通用 → 开机自启: the OS login item is the source of truth (read on
                     every settings:get, never mirrored in ui.db); writing it needs a packaged
                     build, because a dev run's execPath is node_modules' electron.exe
-tray.ts / tray-icon.ts  the Windows notification-area icon (best-effort: logs and carries
-                    on when the session has no notification area)
+tray.ts / tray-icon.ts / tray-badge.ts  the Windows notification-area icon (best-effort:
+                    logs and carries on when the session has no notification area).
+                    tray-badge.ts draws the unread dot into the icon's BGRA bitmap
+                    (nativeImage.toBitmap → dots → createFromBitmap): the area has no
+                    badge API, and 16 px cannot show a legible count, so the number
+                    stays in the tooltip and the icon only says "something is unread"
 ipc/router.ts       per-channel zod validation, typed handler map, Result envelope
 ipc/handlers.ts     one handler per invoke channel
+accounts/           多账号 (design doc §15): manager.ts owns one TDLib client per
+                    account row (ui.db's `accounts`), keeps each client's
+                    auth/boot/connection snapshot, starts them all and forwards
+                    every event tagged with its account; dirs.ts is the pure
+                    "which session directory" rule (account 1 keeps `default`, the
+                    test DCs keep `test`, `WEGRAM_TDLIB_DIR` redirects account 1);
+                    ids.ts is the migrated first account. The shell shows one
+                    account at a time: `accounts:switch` / `logout` call
+                    `onActiveChanged`, which rebinds the whole IPC table
+                    (`unregisterIpc` + `registerIpc`) to the new client — never add a
+                    per-channel account id to make switching "cheap". `accounts:add`
+                    does *not* activate: it opens a bound login window. A login window
+                    is bound to its account (manager.bindSender + `#login/<id>`), which is
+                    what lets 添加账号 leave the current shell alone and makes closing
+                    that window a clean cancel. Cap is
+                    MAX_ACCOUNTS = 3 (accounts:add refuses a fourth); accounts:remove only
+                    takes a background row that never finished signing in — an active or
+                    signed-in account must go through 退出该账号, or its TDLib session is
+                    left on disk with no row.
 telegram/           adapter.ts (re-export of the seam) / tdlib/ (real adapter) /
                     updates.ts / events.ts / comment-access.ts (the comment permission rule)
                     The seam and the fake adapter are workspace packages:
@@ -190,9 +215,10 @@ change belongs in the adapter.
   `optimizeStorage`, with `file_types` naming the ticked kinds' TDLib types — that table is
   what makes 贴纸 clearable while thumbnails, profile photos and wallpapers stay out. Every
   write answers a fresh exact read; the per-type rows cannot be patched from an aggregate
-  "freed" number. 缓存上限 is a local `ui.db` preference, enforced when it changes and once per
-  signed-in session (`main/index.ts` `applyCacheLimit` — TDLib republishes `ready` for avatar
-  updates, so "once per event" would scan the cache repeatedly). TDLib reports deleted files as
+  "freed" number. 缓存上限 is a local `ui.db` preference, enforced when it changes and once
+  per account per signed-in session (`applyCacheLimit(accountId)` + the
+  `cacheLimitApplied` Set — TDLib republishes `ready` for avatar updates, so "once per
+  event" would scan the cache repeatedly, and a background account needs its own trim). TDLib reports deleted files as
   size/count only, never ids, so a deletion publishes `evt:mediaCleared` (the shell drops its
   cached URLs) and reloads the viewer; `media_cache` in `ui.db` stays unused.
 - **`messagesByChat` entries are created only by `setHistory`/`prependHistory`**
@@ -206,7 +232,10 @@ change belongs in the adapter.
   `updateNotification` and `updateNotificationGroup.added_notifications` are forwarded
   as a main-only `notification` adapter event, and `notifications.ts` owns the OS side.
   Suppression uses `ui:setActiveChat` (the renderer owns the active conversation) and
-  the shell's focus, never a guess from the chat list.
+  the shell's focus, never a guess from the chat list. **多账号**: every toast names its
+  account in the title and its click activates that account before locating the chat;
+  suppression compares `(accountId, chatId)`, because a chat id is only unique inside
+  one account — matching on the id alone swallowed a background account's toast.
 - **A chat op `remove` deletes renderer data, not just the row** (删除聊天 and 退出群聊
   share it): the store drops the transcript, queued ops, paging state, unread marker and
   the active selection. Leaving `messagesByChat` behind makes a later id collision draw
@@ -242,6 +271,13 @@ change belongs in the adapter.
   and the client closing while `stop()` did not ask for it is `crashed`. The login window
   stops its spinner on both; a new failure mode must set one of them instead of only
   logging.
+  **`logOut` is the third way a client ends**: TDLib wipes the database and reports
+  `authorizationStateClosed`, and `tdl` destroys its client on that update, so
+  `lifecycle.logout()` marks the close as expected, drops the reference and starts a new
+  client on the same directories (boot back to `starting`, authorization to `idle`).
+  That rebuild is the whole of 切换账号 / 退出登录: sending only `logOut` (what both used to
+  do) arrives here as a crash, and the login window stays on 「Telegram 连接已崩溃」 until the
+  app restarts. Measured: `spikes/tdlib/close-rebuild.mjs`.
 - Packaging constraint: `tdjson.dll` cannot load from inside `app.asar`
   (`electron-builder.yml` unpacks it), and TDLib data dirs live under
   `app.getPath('userData')`, which `index.ts` pins to `%APPDATA%\WeGram`.
@@ -263,6 +299,23 @@ change belongs in the adapter.
   (phone/code/password/sign-up/QR/restart) so `index.ts` stays under its size budget;
   `waitRegistration` → `auth:signup` is how a brand-new number finishes. Signing in
   needs an account created by an official app first (see the root `CLAUDE.md`).
+- **Switching accounts rebinds the handlers; it never reconnects.** Every row's client
+  is started at boot (and `accounts:add` starts its own), so a switch is a pointer move:
+  `activate` persists `is_active`, `onActiveChanged` swaps `adapter`, reinstalls the
+  handler table, republishes `evt:auth`/`evt:connection`/`evt:accounts` and lets
+  `syncWindowsToAuth` decide the windows (a target that is not signed in opens its login
+  window). 退出当前账号 activates the fallback *before* `logOut`, or the `closed` event
+  would replace the window that already shows the other account.
+- **多账号: only the active account may repaint the shell.** Every account's client is
+  started (a background account keeps receiving messages), and `accounts/manager.ts`
+  records each one's auth/boot/connection snapshot, but `index.ts` drops a non-active
+  account's events before `syncWindowsToAuth`, the toast and `publishAdapterEvent` — the
+  renderer's store holds exactly one account. Two exceptions are deliberate: the
+  notification stream is handled for *every* account (its toast names the account and
+  its click switches), and `auth`/`boot`/`connection` always update the manager — a login
+  window for an account that is not active yet would read them from there. Do not "fix"
+  the guard by publishing everything; that gives one account's chats to another
+  account's transcript.
 - **Credentials are build-time, and mock is development-only.** `bootstrap()` resolves
   `TELEGRAM_API_ID`/`TELEGRAM_API_HASH` from the environment first, then from
   `__WEGRAM_API_CREDENTIALS__` (inlined by `electron.vite.config.ts`); a packaged build

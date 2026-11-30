@@ -17,9 +17,18 @@ import { ipcMain } from 'electron'
  * the zod schema without a single compile error. The mapped type below makes
  * each handler read `payload.chatId` with the type the protocol promises.
  */
+export interface IpcContext {
+  /**
+   * The calling window. 多账号: a login window is bound to the account it signs
+   * in, so the auth handlers route by this instead of by the active account.
+   */
+  senderId: number
+}
+
 export type IpcHandlerMap = {
   [C in InvokeChannel]?: (
     payload: InvokeRequest<C>,
+    context: IpcContext,
   ) => Promise<InvokeResponse<C>> | InvokeResponse<C>
 }
 
@@ -43,12 +52,12 @@ export function registerIpc(handlers: IpcHandlerMap): void {
 
     // The one cast in this file: the mapped type pairs each channel with its own
     // payload, which `channel` (a union member) cannot carry into the closure.
-    const handler = run as (payload: unknown) => unknown
+    const handler = run as (payload: unknown, context: IpcContext) => unknown
 
-    ipcMain.handle(channel, async (_event, payload: unknown): Promise<IpcResult> => {
+    ipcMain.handle(channel, async (event, payload: unknown): Promise<IpcResult> => {
       try {
         const parsed = invokeSchemas[channel].request.parse(payload)
-        const data = await handler(parsed)
+        const data = await handler(parsed, { senderId: event.sender.id })
         return { ok: true, data }
       } catch (error) {
         if (isZodError(error)) {

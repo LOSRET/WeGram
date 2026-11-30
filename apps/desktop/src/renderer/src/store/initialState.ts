@@ -9,6 +9,8 @@ import type { AppData } from './types'
  */
 export const DATA_DEFAULTS: AppData = {
   auth: { kind: 'idle' },
+  accounts: [],
+  activeAccountId: null,
   connection: 'offline',
   info: null,
   theme: 'light',
