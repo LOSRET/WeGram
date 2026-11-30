@@ -242,6 +242,13 @@ change belongs in the adapter.
   and the client closing while `stop()` did not ask for it is `crashed`. The login window
   stops its spinner on both; a new failure mode must set one of them instead of only
   logging.
+  **`logOut` is the third way a client ends**: TDLib wipes the database and reports
+  `authorizationStateClosed`, and `tdl` destroys its client on that update, so
+  `lifecycle.logout()` marks the close as expected, drops the reference and starts a new
+  client on the same directories (boot back to `starting`, authorization to `idle`).
+  That rebuild is the whole of 切换账号 / 退出登录: sending only `logOut` (what both used to
+  do) arrives here as a crash, and the login window stays on 「Telegram 连接已崩溃」 until the
+  app restarts. Measured: `spikes/tdlib/close-rebuild.mjs`.
 - Packaging constraint: `tdjson.dll` cannot load from inside `app.asar`
   (`electron-builder.yml` unpacks it), and TDLib data dirs live under
   `app.getPath('userData')`, which `index.ts` pins to `%APPDATA%\WeGram`.

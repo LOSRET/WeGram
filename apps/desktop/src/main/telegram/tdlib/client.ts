@@ -16,6 +16,8 @@ export interface TdClientLike {
   on(event: 'update', handler: (update: TdObject) => void): void
   on(event: 'error', handler: (error: Error) => void): void
   on(event: 'close', handler: () => void): void
+  /** Removes a close listener: the logout hand-over waits for the event once. */
+  off(event: 'close', handler: () => void): void
   close(): Promise<void>
   getVersion(): string
 }

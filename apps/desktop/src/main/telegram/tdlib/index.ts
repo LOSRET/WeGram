@@ -217,7 +217,12 @@ export class TdlibAdapter extends AdapterEmitter implements TelegramAdapter {
       proxy: this.proxyDeps,
       preferIpv6: () => this.preferIpv6,
       onReset: () => {
+        // Everything here belongs to the client that just went away: a logout ends
+        // the account, so the next one must not inherit its titles or identities.
         this.selfUserId = null
+        this.userNames.clear()
+        this.chatTitles.clear()
+        this.stickerSizes.clear()
         this.setAuth({ kind: 'idle' })
       },
     })
@@ -267,9 +272,9 @@ export class TdlibAdapter extends AdapterEmitter implements TelegramAdapter {
     return auth.restartAuth(this.authDeps)
   }
 
+  /** 切换账号 / 退出登录: TDLib ends the instance, so the client is rebuilt. */
   async logout(): Promise<void> {
-    await this.invoke({ _: 'logOut' })
-    this.userNames.clear()
+    await this.lifecycle.logout()
   }
 
   async me(): Promise<Self> {

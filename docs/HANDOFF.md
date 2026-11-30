@@ -1264,6 +1264,18 @@ are grouped by the layer that owns the rule; the code comments carry the same fa
   with a fresh link. `setAuthenticationPhoneNumber` is refused in that state and there is no
   cancel call, so the phone fallback restarts the client (`auth:reset` → destroy + new
   client). Do not "optimise" that into a direct phone submit.
+- **`logOut` ends the instance, so 切换账号 / 退出登录 must rebuild the client.** TDLib answers
+  `logOut`, wipes the local database and reports `authorizationStateClosed`; `tdl` destroys its
+  client on that update (pending calls are settled, `close` fires, and the `Closed` update
+  arrives *after* `close`). Measured 2026-11-30 with `close`, which reaches the same state:
+  the answer resolves, then `close`, then a replacement client opens the very same
+  `db`/`files` directories and comes back `Ready` — `spikes/tdlib/close-rebuild.mjs`.
+  The adapter used to send only `logOut`, so that close arrived as "the client died": the
+  login window replaced the profile step with 「Telegram 连接已崩溃」 and stayed there until the
+  app was restarted (the 切换账号 button, and 设置 → 退出登录 after the window swap).
+  `TdlibLifecycle.logout()` now marks the close as expected, drops the reference, returns the
+  boot phase to `starting` and authorization to `idle`, and starts a new client on the same
+  directories — which is what puts the window back on a QR code.
 - **The login window is a real second window.** Before sign-in completes the shell does not
   exist, so closing the login window (× / Alt+F4) quits through `window-all-closed`; after the
   hand-over the shell is the only window, and signing out recreates the login window *before*
