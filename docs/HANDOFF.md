@@ -1795,8 +1795,12 @@ sign to merge them.
    shell (`switchSession` keeps info/theme/sendKey/messageSize), 退出当前账号 moves to
    another account before tearing it down, and the IPC table rebinds to the new
    client instead of carrying an account id per payload. Still open: per-account
-   unread/notifications, remove-account UI (the handler exists for background rows),
-   the account cap, and a mock identity per account (both mock rows show 本地).
+   remove-account UI (the handler exists for background rows), the account cap, and a
+   mock identity per account (both mock rows show 本地).
+   **Unread + notifications landed 2026-11-30**: each account's unread is folded from its
+   own chat ops (`accounts/unread.ts`) and painted on its switcher row; a background
+   account's toast names it in the title, and the click activates that account before
+   locating the chat. 缓存上限 is applied per account (`applyCacheLimit(accountId)`).
 
 ### 9.3 话题(论坛群): protocol + adapter landed, UI pending
 

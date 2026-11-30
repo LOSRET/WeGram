@@ -13,6 +13,8 @@ import type { AdapterEvent, TelegramAdapter } from '../telegram/adapter'
 import type { Logger } from '../util'
 import { sessionFor } from './dirs'
 import { FIRST_ACCOUNT_DIR } from './ids'
+import { applyChatUnread, NO_UNREAD } from './unread'
+import type { UnreadState } from './unread'
 
 /**
  * 多账号 (design doc §15): one TDLib client per account, all in this process.
@@ -34,6 +36,8 @@ export interface AccountRuntime {
   auth: AuthState
   boot: BootState
   connection: ConnectionState
+  /** 切换器's badge: this account's unread rows, summed as they arrive. */
+  unread: UnreadState
   /** The client has been started (or is starting); `start` is idempotent. */
   started: boolean
 }
@@ -114,6 +118,7 @@ export class AccountManager {
       auth: { kind: 'idle' },
       boot: { kind: 'starting' },
       connection: 'offline',
+      unread: NO_UNREAD,
       started: false,
     }
     adapter.onEvent((event) => {
@@ -136,6 +141,19 @@ export class AccountManager {
       case 'connection':
         runtime.connection = event.state
         return
+      /**
+       * 多账号: a background account's chat rows are the only source of its
+       * unread total (its events never reach the renderer). Repaint the switcher
+       * only when the sum moves — TDLib re-sends rows constantly while syncing.
+       */
+      case 'chats': {
+        const next = applyChatUnread(runtime.unread, event.ops)
+        if (next === runtime.unread) return
+        const totalMoved = next.total !== runtime.unread.total
+        runtime.unread = next
+        if (totalMoved) this.deps.onAccountsChanged?.()
+        return
+      }
       default:
         return
     }
@@ -189,7 +207,7 @@ export class AccountManager {
         ...(username === null || username === '' ? {} : { username }),
         ...(phone === null || phone === '' ? {} : { phone }),
         ...(avatarUrl === undefined ? {} : { avatarUrl }),
-        unread: 0,
+        unread: runtime.unread.total,
         muted: runtime.account.muted,
         active: runtime.account.id === this.activeId,
         kind: runtime.adapter.kind,

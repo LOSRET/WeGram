@@ -201,9 +201,10 @@ change belongs in the adapter.
   `optimizeStorage`, with `file_types` naming the ticked kinds' TDLib types — that table is
   what makes 贴纸 clearable while thumbnails, profile photos and wallpapers stay out. Every
   write answers a fresh exact read; the per-type rows cannot be patched from an aggregate
-  "freed" number. 缓存上限 is a local `ui.db` preference, enforced when it changes and once per
-  signed-in session (`main/index.ts` `applyCacheLimit` — TDLib republishes `ready` for avatar
-  updates, so "once per event" would scan the cache repeatedly). TDLib reports deleted files as
+  "freed" number. 缓存上限 is a local `ui.db` preference, enforced when it changes and once
+  per account per signed-in session (`applyCacheLimit(accountId)` + the
+  `cacheLimitApplied` Set — TDLib republishes `ready` for avatar updates, so "once per
+  event" would scan the cache repeatedly, and a background account needs its own trim). TDLib reports deleted files as
   size/count only, never ids, so a deletion publishes `evt:mediaCleared` (the shell drops its
   cached URLs) and reloads the viewer; `media_cache` in `ui.db` stays unused.
 - **`messagesByChat` entries are created only by `setHistory`/`prependHistory`**
@@ -217,7 +218,10 @@ change belongs in the adapter.
   `updateNotification` and `updateNotificationGroup.added_notifications` are forwarded
   as a main-only `notification` adapter event, and `notifications.ts` owns the OS side.
   Suppression uses `ui:setActiveChat` (the renderer owns the active conversation) and
-  the shell's focus, never a guess from the chat list.
+  the shell's focus, never a guess from the chat list. **多账号**: every toast names its
+  account in the title and its click activates that account before locating the chat;
+  suppression compares `(accountId, chatId)`, because a chat id is only unique inside
+  one account — matching on the id alone swallowed a background account's toast.
 - **A chat op `remove` deletes renderer data, not just the row** (删除聊天 and 退出群聊
   share it): the store drops the transcript, queued ops, paging state, unread marker and
   the active selection. Leaving `messagesByChat` behind makes a later id collision draw
@@ -292,10 +296,12 @@ change belongs in the adapter.
   started (a background account keeps receiving messages), and `accounts/manager.ts`
   records each one's auth/boot/connection snapshot, but `index.ts` drops a non-active
   account's events before `syncWindowsToAuth`, the toast and `publishAdapterEvent` — the
-  renderer's store holds exactly one account. The exception is deliberate: the login
-  window of a *new* account will need that account's `auth`/`boot` events, which is the
-  next batch. Do not "fix" the guard by publishing everything; that gives one account's
-  chats to another account's transcript.
+  renderer's store holds exactly one account. Two exceptions are deliberate: the
+  notification stream is handled for *every* account (its toast names the account and
+  its click switches), and `auth`/`boot`/`connection` always update the manager — a login
+  window for an account that is not active yet would read them from there. Do not "fix"
+  the guard by publishing everything; that gives one account's chats to another
+  account's transcript.
 - **Credentials are build-time, and mock is development-only.** `bootstrap()` resolves
   `TELEGRAM_API_ID`/`TELEGRAM_API_HASH` from the environment first, then from
   `__WEGRAM_API_CREDENTIALS__` (inlined by `electron.vite.config.ts`); a packaged build

@@ -21,6 +21,7 @@ import { getCacheLimit, getCloseBehavior, getDesktopNotifications } from './stor
 import { UiDatabase } from './store/ui-db'
 import { envTestDc } from './accounts/dirs'
 import { AccountManager } from './accounts/manager'
+import type { AccountRuntime } from './accounts/manager'
 import type { AdapterEvent } from './telegram/adapter'
 import type { TelegramAdapter } from './telegram/adapter'
 import { publishAdapterEvent } from './telegram/events'
@@ -91,7 +92,8 @@ let authInteracted = false
  * avatar cache learns a photo, and walking the cache on each of those would be a
  * filesystem scan for nothing.
  */
-let cacheLimitApplied = false
+/** 缓存上限 is applied once per account per signed-in session (see applyCacheLimit). */
+const cacheLimitApplied = new Set<number>()
 
 loadDotEnv()
 
@@ -222,23 +224,35 @@ async function bootstrap(): Promise<void> {
    * manager until the switcher and its unread badge arrive (P3).
    */
   const handleAccountEvent = (accountId: number, event: AdapterEvent): void => {
+    // 缓存上限 is per client and once per signed-in session, so it is applied for
+    // every account — including a background one that signs in later.
+    if (event.type === 'auth') {
+      if (event.state.kind === 'ready') applyCacheLimit(accountId)
+      else cacheLimitApplied.delete(accountId)
+    }
+    // A desktop notification is an OS concern: it never crosses IPC. Any account
+    // may raise one — the toast names the account and its click switches first.
+    if (event.type === 'notification') {
+      const label = accounts?.views().find((view) => view.id === accountId)?.firstName ?? ''
+      notifications?.notify({
+        accountId,
+        accountLabel: label,
+        chatId: event.chatId,
+        messageId: event.messageId,
+        title: event.title,
+        text: event.text,
+        isSilent: event.isSilent,
+        date: event.date,
+        ...(event.topicId === undefined ? {} : { topicId: event.topicId }),
+      })
+      return
+    }
+    // The shell holds one account's data: only the active account may repaint it.
     if (!accounts || accountId !== accounts.activeIdValue()) return
     // Windows follow authorization, not the renderer: the shell may only exist
     // while an account is signed in (see syncWindowsToAuth).
-    if (event.type === 'auth') {
-      syncWindowsToAuth(event.state)
-      // 缓存上限 needs an authorized client, and the shell may open in the same
-      // turn — trimming here is the one moment the ceiling is enforced without
-      // the reader touching 设置 (see applyCacheLimit).
-      if (event.state.kind === 'ready') applyCacheLimit()
-      else cacheLimitApplied = false
-    }
+    if (event.type === 'auth') syncWindowsToAuth(event.state)
     if (event.type === 'connection') lastConnection = event.state
-    // A desktop notification is an OS concern: it never crosses IPC.
-    if (event.type === 'notification') {
-      notifications?.notify(event)
-      return
-    }
     if (bus) publishAdapterEvent(bus, accountId, event)
   }
 
@@ -307,7 +321,13 @@ async function bootstrap(): Promise<void> {
 
   notifications = new NotificationCenter({
     getShellWindow: () => mainWindow,
-    onOpen: openChatAt,
+    onOpen: (target) => {
+      // 多账号: a toast belongs to one account; clicking it means "show me that
+      // account's chat", so the shell switches before it is raised.
+      const runtime = accounts?.find(target.accountId)
+      if (runtime && !accounts?.isActive(target.accountId)) activateAccount(runtime)
+      openChatAt(target)
+    },
     // 设置 → 消息通知's master switch, read per delivery (it is local, ui.db state).
     enabled: () => getDesktopNotifications(db),
   })
@@ -325,26 +345,33 @@ async function bootstrap(): Promise<void> {
    * account id through every payload. The switcher's own channels talk to the
    * manager directly, which is why they survive the rebind.
    */
-  const installHandlers = (): void => {
+  /**
+   * 多账号: makes `runtime` the account the shell answers for. The client stays
+   * alive; what changes is which adapter the handler table, the windows and the
+   * event stream describe.
+   */
+  function activateAccount(runtime: AccountRuntime): void {
+    adapter = runtime.adapter
+    lastConnection = runtime.connection
+    // The old account's conversation is gone; a toast for that chat must not be
+    // suppressed for the new one.
+    notifications?.clearActiveChat()
+    installHandlers()
+    bus?.publish('evt:auth', runtime.auth, runtime.account.id)
+    // The rail's online line belongs to the account being shown, and the renderer
+    // just cleared its copy along with the account's data.
+    bus?.publish('evt:connection', runtime.connection, runtime.account.id)
+    bus?.publish('evt:accounts', { accounts: manager.views() })
+    syncWindowsToAuth(runtime.auth)
+  }
+
+  function installHandlers(): void {
     unregisterIpc()
     registerIpc(
       createHandlers({
         adapter: manager.active().adapter,
         accounts: manager,
-        onActiveChanged: (runtime) => {
-          adapter = runtime.adapter
-          lastConnection = runtime.connection
-          // The shell's transcript belongs to the old account; a toast for the
-          // chat it was showing must not be suppressed for the new one.
-          notifications?.setActiveChat(null)
-          installHandlers()
-          bus?.publish('evt:auth', runtime.auth, runtime.account.id)
-          // The rail's online line belongs to the account being shown, and the
-          // renderer just cleared its copy along with the account's data.
-          bus?.publish('evt:connection', runtime.connection, runtime.account.id)
-          bus?.publish('evt:accounts', { accounts: manager.views() })
-          syncWindowsToAuth(runtime.auth)
-        },
+        onActiveChanged: activateAccount,
         onAccountsChanged: () => bus?.publish('evt:accounts', { accounts: manager.views() }),
         onOpenLogin: openLoginWindow,
         store,
@@ -375,7 +402,13 @@ async function bootstrap(): Promise<void> {
          * Which conversation the shell is showing, so a toast for that chat can be
          * suppressed while the window is focused (see NotificationCenter).
          */
-        setActiveChat: (chatId) => notifications?.setActiveChat(chatId),
+        setActiveChat: (chatId) => {
+          const active = accounts?.activeIdValue()
+          if (active === undefined) return
+          // The renderer reports the conversation *it* shows, which is the active
+          // account's — the toast filter has to compare both.
+          notifications?.setActiveChat(active, chatId)
+        },
         /**
          * 数据与存储 deleted cache files. The shell drops every cached
          * `wx-media://` URL and re-downloads what it is showing; the viewer is a
@@ -420,19 +453,25 @@ async function bootstrap(): Promise<void> {
 }
 
 /**
- * 数据与存储 → 缓存上限, applied once per signed-in session. The setting's own write
- * trims immediately (`storage:setLimit`); without this second moment a ceiling
- * chosen once would never matter again and the cache would grow past it forever.
- * `optimizeStorage` needs an authorized client, which is why this hangs off the
- * auth event rather than `bootstrap`.
+ * 数据与存储 → 缓存上限, applied once per account per signed-in session. The
+ * setting's own write trims immediately (`storage:setLimit`); without this second
+ * moment a ceiling chosen once would never matter again and the cache would grow
+ * past it forever. `optimizeStorage` needs an authorized client, which is why this
+ * hangs off the auth event rather than `bootstrap` — and it is per client, so a
+ * background account that signs in later gets its own trim.
  */
-function applyCacheLimit(): void {
-  if (cacheLimitApplied || !adapter || !uiDb) return
-  cacheLimitApplied = true
+function applyCacheLimit(accountId: number): void {
+  if (cacheLimitApplied.has(accountId) || !uiDb) return
+  const runtime = accounts?.find(accountId)
+  if (!runtime) return
+  cacheLimitApplied.add(accountId)
   const bytes = cacheLimitBytes(getCacheLimit(uiDb))
   if (bytes === null) return
-  void adapter.trimStorage(bytes).catch((error: unknown) => {
-    logger.warn('cache limit not applied:', error instanceof Error ? error.message : String(error))
+  void runtime.adapter.trimStorage(bytes).catch((error: unknown) => {
+    logger.warn(
+      `cache limit not applied to account ${accountId}:`,
+      error instanceof Error ? error.message : String(error),
+    )
   })
 }
 
