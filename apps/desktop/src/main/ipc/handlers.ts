@@ -27,6 +27,7 @@ import {
   requestMiniAppClose,
   showMiniAppMenu,
 } from '../mini-app-window'
+import { MAX_ACCOUNTS } from '../accounts/manager'
 import type { AccountManager, AccountRuntime } from '../accounts/manager'
 import type { SettingsStore } from '../store/settings'
 import type { UiDatabase } from '../store/ui-db'
@@ -252,6 +253,9 @@ export function createHandlers({
      * `auth:*` calls land on it. The shell steps aside until it is signed in.
      */
     'accounts:add': async () => {
+      if (accounts.all().length >= MAX_ACCOUNTS) {
+        throw new AppError('internal', `最多只能同时登录 ${MAX_ACCOUNTS} 个账号`)
+      }
       const runtime = await accounts.add()
       // The new row becomes the one the shell answers for; without this the
       // manager would still report the previous account as active while the
@@ -279,11 +283,18 @@ export function createHandlers({
       onAccountsChanged?.()
       return { auth: accounts.active().auth, accounts: accounts.views() }
     },
-    /** Drops a background row; the account in use must go through 退出该账号 first. */
+    /**
+     * Drops a row whose login never finished (an abandoned 添加账号). A signed-in
+     * account has a TDLib session on disk, so it is only removable through
+     * 退出该账号 — deleting the row first would orphan that session.
+     */
     'accounts:remove': async (payload) => {
       const runtime = accounts.find(payload.id)
       if (!runtime) return accounts.views()
       if (accounts.isActive(payload.id)) throw new AppError('internal', '不能删除正在使用的账号')
+      if (runtime.auth.kind === 'ready') {
+        throw new AppError('internal', '已登录的账号请先退出再删除')
+      }
       await runtime.adapter.stop()
       accounts.remove(payload.id)
       return accounts.views()

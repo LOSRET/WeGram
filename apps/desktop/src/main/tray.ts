@@ -50,6 +50,23 @@ export function createTray(options: TrayOptions): void {
   }
 }
 
+/**
+ * 多账号: the tooltip is the one place that summarizes the whole app without a
+ * window — which account is showing and how much is unread across all of them.
+ */
+export function setTraySummary(summary: {
+  accounts: number
+  unread: number
+  activeName: string
+}): void {
+  if (!tray) return
+  const parts = ['WeGram']
+  if (summary.activeName) parts.push(summary.activeName)
+  if (summary.accounts > 1) parts.push(`${summary.accounts} 个账号`)
+  if (summary.unread > 0) parts.push(`${summary.unread} 条未读`)
+  tray.setToolTip(parts.join(' · '))
+}
+
 export function destroyTray(): void {
   tray?.destroy()
   tray = null

@@ -79,7 +79,11 @@ accounts/           多账号 (design doc §15): manager.ts owns one TDLib clien
                     account at a time: `accounts:switch` / `add` / `logout` call
                     `onActiveChanged`, which rebinds the whole IPC table
                     (`unregisterIpc` + `registerIpc`) to the new client — never add a
-                    per-channel account id to make switching "cheap".
+                    per-channel account id to make switching "cheap". Cap is
+                    MAX_ACCOUNTS = 3 (accounts:add refuses a fourth); accounts:remove only
+                    takes a background row that never finished signing in — an active or
+                    signed-in account must go through 退出该账号, or its TDLib session is
+                    left on disk with no row.
 telegram/           adapter.ts (re-export of the seam) / tdlib/ (real adapter) /
                     updates.ts / events.ts / comment-access.ts (the comment permission rule)
                     The seam and the fake adapter are workspace packages:

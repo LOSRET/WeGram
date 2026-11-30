@@ -13,6 +13,13 @@ import type { AdapterEvent, TelegramAdapter } from '../telegram/adapter'
 import type { Logger } from '../util'
 import { sessionFor } from './dirs'
 import { FIRST_ACCOUNT_DIR } from './ids'
+
+/**
+ * 多账号: how many accounts one app keeps. Three is the official desktop client's
+ * free limit; a cap also bounds what each extra TDLib client costs (its own
+ * connection, database and cache).
+ */
+export const MAX_ACCOUNTS = 3
 import { applyChatUnread, NO_UNREAD } from './unread'
 import type { UnreadState } from './unread'
 

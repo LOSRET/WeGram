@@ -1795,12 +1795,24 @@ sign to merge them.
    shell (`switchSession` keeps info/theme/sendKey/messageSize), 退出当前账号 moves to
    another account before tearing it down, and the IPC table rebinds to the new
    client instead of carrying an account id per payload. Still open: per-account
-   remove-account UI (the handler exists for background rows), the account cap, and a
-   mock identity per account (both mock rows show 本地).
+   a per-window login binding (see the next paragraph) and a mock identity per account
+   (both mock rows show 本地).
    **Unread + notifications landed 2026-11-30**: each account's unread is folded from its
    own chat ops (`accounts/unread.ts`) and painted on its switcher row; a background
    account's toast names it in the title, and the click activates that account before
    locating the chat. 缓存上限 is applied per account (`applyCacheLimit(accountId)`).
+   **P4 landed 2026-11-30**: three accounts max (`MAX_ACCOUNTS` in
+   `main/accounts/manager.ts`, refused by `accounts:add`), the tray tooltip names the
+   account shown plus the total unread, and `accounts:remove` refuses the active account
+   and any signed-in one (deleting the row first would orphan that TDLib session).
+   **Deliberately not shipped**: cancelling 添加账号 (closing its login window) was tried
+   — the window close would have to drop the row and restore the previous account — and
+   the first attempt returned a *blank shell*; it needs the per-window login binding
+   described next, not another special case in the close handler.
+   **Still open: the login window is not bound to an account.** 添加账号 activates its
+   client before the window opens, so `auth:*` keeps routing by the active account. A
+   window→account binding is what would let 添加账号 keep the current account on screen
+   (and make cancelling clean).
 
 ### 9.3 话题(论坛群): protocol + adapter landed, UI pending
 

@@ -26,7 +26,7 @@ import type { AdapterEvent } from './telegram/adapter'
 import type { TelegramAdapter } from './telegram/adapter'
 import { publishAdapterEvent } from './telegram/events'
 import { EventBus } from './telegram/updates'
-import { createTray, destroyTray } from './tray'
+import { createTray, destroyTray, setTraySummary } from './tray'
 import { createLogger } from './util'
 import { closeSettingsWindow, setSettingsTheme } from './settings-window'
 import {
@@ -94,6 +94,7 @@ let authInteracted = false
  */
 /** 缓存上限 is applied once per account per signed-in session (see applyCacheLimit). */
 const cacheLimitApplied = new Set<number>()
+
 
 loadDotEnv()
 
@@ -361,8 +362,23 @@ async function bootstrap(): Promise<void> {
     // The rail's online line belongs to the account being shown, and the renderer
     // just cleared its copy along with the account's data.
     bus?.publish('evt:connection', runtime.connection, runtime.account.id)
-    bus?.publish('evt:accounts', { accounts: manager.views() })
+    publishAccountSummary()
     syncWindowsToAuth(runtime.auth)
+  }
+
+  /**
+   * 多账号: one place publishes the account list and refreshes the tray tooltip, so
+   * the switcher and the notification area can never disagree about the totals.
+   */
+  function publishAccountSummary(): void {
+    if (!accounts) return
+    const views = accounts.views()
+    bus?.publish('evt:accounts', { accounts: views })
+    setTraySummary({
+      accounts: views.length,
+      unread: views.reduce((sum, view) => sum + view.unread, 0),
+      activeName: views.find((view) => view.active)?.firstName ?? '',
+    })
   }
 
   function installHandlers(): void {
@@ -372,7 +388,7 @@ async function bootstrap(): Promise<void> {
         adapter: manager.active().adapter,
         accounts: manager,
         onActiveChanged: activateAccount,
-        onAccountsChanged: () => bus?.publish('evt:accounts', { accounts: manager.views() }),
+        onAccountsChanged: publishAccountSummary,
         onOpenLogin: openLoginWindow,
         store,
         uiDb: db,
@@ -441,6 +457,8 @@ async function bootstrap(): Promise<void> {
       showViewerWithShell()
     },
   })
+  // The tooltip is built from the account list, which exists before the tray does.
+  publishAccountSummary()
 
   await manager.startAll()
   logger.info(
@@ -489,14 +507,14 @@ function applyTheme(theme: 'light' | 'dark'): void {
 }
 
 /** Opens (or re-focuses) the standalone login window. */
-function openLoginWindow(): void {
+function openLoginWindow(): BrowserWindow | null {
   const existing = getLoginWindow()
   if (existing) {
     if (existing.isMinimized()) existing.restore()
     existing.focus()
-    return
+    return existing
   }
-  createLoginWindow(storedTheme(uiDb))
+  return createLoginWindow(storedTheme(uiDb))
 }
 
 /**
