@@ -10,10 +10,13 @@ import { displayName } from '../loginModel'
 export function ProfileStep({
   me,
   busy,
+  switching,
   onEnter,
 }: {
   me: Self
   busy: boolean
+  /** 切换账号 is in flight: the button is inert, but it is not "entering". */
+  switching: boolean
   onEnter: () => void
 }) {
   return (
@@ -29,7 +32,12 @@ export function ProfileStep({
         </div>
       )}
       <div className="wx-login__profile-name">{displayName(me)}</div>
-      <button className="wx-login__button" type="button" disabled={busy} onClick={onEnter}>
+      <button
+        className="wx-login__button"
+        type="button"
+        disabled={busy || switching}
+        onClick={onEnter}
+      >
         {busy ? '正在进入…' : '进入 WeGram'}
       </button>
     </div>

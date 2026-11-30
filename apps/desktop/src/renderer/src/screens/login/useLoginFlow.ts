@@ -16,6 +16,11 @@ export interface LoginFlow {
   value: string
   setValue: (next: string) => void
   busy: boolean
+  /**
+   * 切换账号 is its own busy state: the profile step's green button belongs to
+   * 进入 WeGram and must not claim to be entering while the account is leaving.
+   */
+  switching: boolean
   error: string | null
   setError: (next: string | null) => void
   step: LoginStep
@@ -62,6 +67,7 @@ export function useLoginFlow(): LoginFlow {
   const [mode, setMode] = useState<LoginMode>('qr')
   const [value, setValue] = useState('')
   const [busy, setBusy] = useState(false)
+  const [switching, setSwitching] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [slowQr, setSlowQr] = useState(false)
   const inputRef = useRef<HTMLInputElement | null>(null)
@@ -204,8 +210,10 @@ export function useLoginFlow(): LoginFlow {
 
   /** 切换账号: sign out, which returns the window to the QR screen. */
   const switchAccount = async (): Promise<void> => {
-    if (busy) return
-    setBusy(true)
+    if (busy || switching) return
+    // Not `busy`: that flag owns 进入 WeGram's 「正在进入…」 label, and a sign-out is a
+    // different action — the footer link says 「正在切换…」 instead (2026-11-30).
+    setSwitching(true)
     setError(null)
     try {
       await invoke('auth:logout')
@@ -214,7 +222,7 @@ export function useLoginFlow(): LoginFlow {
     } catch (cause) {
       setError(errorMessage(cause))
     } finally {
-      setBusy(false)
+      setSwitching(false)
     }
   }
 
@@ -270,6 +278,7 @@ export function useLoginFlow(): LoginFlow {
     value,
     setValue,
     busy,
+    switching,
     error,
     setError,
     step,

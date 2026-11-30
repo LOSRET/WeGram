@@ -456,6 +456,11 @@ The renderer is a sandboxed web page: **no `electron`, no `node:*`, no `tdl`**
   state (auth + theme) and only follows `evt:auth`; hydrating the zustand chat store
   there would give one account two writers. Its 280 px modal is the shell's
   `ProxyPanel` with the `.wx-login .wx-modal` overrides — keep those together.
+- **「进入 WeGram」 is not the flow's busy flag.** `useLoginFlow.busy` owns 进入's
+  「正在进入…」 label only; 切换账号 carries its own `switching`, and the footer link
+  says 「正在切换…」 while the green button stays a disabled 「进入 WeGram」. Both shared
+  one flag until 2026-11-30, so signing out made the entry button read 「正在进入…」 —
+  the entry label belongs to `enter()` alone.
 - **The QR is TDLib's link, and it cannot be cancelled.** `waitQr.link` is a
   `tg://login?token=…` string that TDLib re-issues by itself — just re-render it;
   never cache it as "the" QR. The phone fallback must go through `auth:reset`

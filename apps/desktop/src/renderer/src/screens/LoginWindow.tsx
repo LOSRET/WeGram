@@ -60,7 +60,12 @@ export function LoginWindow() {
       ) : flow.booting ? (
         <BootStatus boot={flow.boot} closed={false} error={flow.error} />
       ) : flow.ready && flow.auth?.kind === 'ready' ? (
-        <ProfileStep me={flow.auth.me} busy={flow.busy} onEnter={() => void flow.enter()} />
+        <ProfileStep
+          me={flow.auth.me}
+          busy={flow.busy}
+          switching={flow.switching}
+          onEnter={() => void flow.enter()}
+        />
       ) : flow.qrLink !== null || flow.qrPending ? (
         <QrStep
           link={flow.qrLink}
@@ -89,6 +94,7 @@ export function LoginWindow() {
         qrPending={terminal ? false : flow.qrPending}
         phoneEntry={terminal ? false : flow.phoneEntry}
         busy={flow.busy}
+        switching={flow.switching}
         onSwitchAccount={() => void flow.switchAccount()}
         onSwitchToPhone={() => void flow.switchToPhone()}
         onShowQr={flow.showQr}
