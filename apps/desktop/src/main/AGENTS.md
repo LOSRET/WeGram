@@ -69,6 +69,8 @@ tray.ts / tray-icon.ts  the Windows notification-area icon (best-effort: logs an
                     on when the session has no notification area)
 ipc/router.ts       per-channel zod validation, typed handler map, Result envelope
 ipc/handlers.ts     one handler per invoke channel
+accounts/           ids.ts (the migrated first account: id 1, dir `default`) — the
+                    account manager and its runtimes land here next (多账号, v2)
 telegram/           adapter.ts (re-export of the seam) / tdlib/ (real adapter) /
                     updates.ts / events.ts / comment-access.ts (the comment permission rule)
                     The seam and the fake adapter are workspace packages:

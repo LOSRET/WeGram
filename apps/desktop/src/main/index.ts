@@ -19,6 +19,7 @@ import { SettingsStore } from './store/settings'
 import { cacheLimitBytes } from './storage-usage'
 import { getCacheLimit, getCloseBehavior, getDesktopNotifications } from './store/prefs'
 import { UiDatabase } from './store/ui-db'
+import { FIRST_ACCOUNT_ID } from './accounts/ids'
 import { createAdapter } from './telegram'
 import type { TelegramAdapter } from './telegram/adapter'
 import { publishAdapterEvent } from './telegram/events'
@@ -285,7 +286,9 @@ async function bootstrap(): Promise<void> {
       notifications?.notify(event)
       return
     }
-    if (bus) publishAdapterEvent(bus, event)
+    // Until the account manager exists there is exactly one account, which is the
+    // directory the single-account build already wrote (main/accounts/ids.ts).
+    if (bus) publishAdapterEvent(bus, FIRST_ACCOUNT_ID, event)
   })
 
   const info: AppInfo = {

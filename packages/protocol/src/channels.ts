@@ -19,6 +19,7 @@ import { pollInvokeChannels, pollInvokeSchemas } from './poll'
 import { networkInvokeChannels, networkInvokeSchemas } from './network'
 import { notificationInvokeChannels, notificationInvokeSchemas } from './notification'
 import { storageInvokeChannels, storageInvokeSchemas } from './storage'
+import { accountInvokeChannels, accountInvokeSchemas } from './account'
 import { customEmojiStickerSchema, stickerSetSchema, stickerSetSummarySchema } from './stickers'
 import {
   appInfoSchema,
@@ -67,6 +68,8 @@ export const invokeChannels = [
   'auth:reset',
   'auth:logout',
   'auth:me',
+  /** 多账号: the switcher and the add/logout/remove rows (see ./account.ts). */
+  ...accountInvokeChannels,
   /** Startup phase: what TDLib is doing before authorization can begin. */
   'boot:state',
   /** The chat domain's keys live in ./chats.ts; this stays the one channel list. */
@@ -249,6 +252,7 @@ export const invokeSchemas = {
   'auth:reset': { request: noPayload, response: authStateSchema },
   'auth:logout': { request: noPayload, response: noPayload },
   'auth:me': { request: noPayload, response: selfSchema },
+  ...accountInvokeSchemas,
   'boot:state': { request: noPayload, response: bootStateSchema },
   ...chatInvokeSchemas,
   ...qrInvokeSchemas,

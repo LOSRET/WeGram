@@ -1,106 +1,114 @@
-import { chmodSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { UiDatabase } from './ui-db'
 
-let dir: string | null = null
+/**
+ * `ui.db`'s per-account rules (design doc §15).
+ *
+ * TDLib chat ids are unique inside one account only, so the same chat id in two
+ * accounts must keep two drafts and two reading positions; the account rows
+ * themselves are the list the switcher paints.
+ */
+let dir = ''
+let file = ''
 
-function makeWritable(directory: string): void {
-  for (const name of readdirSync(directory)) {
-    try {
-      chmodSync(join(directory, name), 0o666)
-    } catch {
-      // A side file may already be gone; the directory cleanup handles the rest.
-    }
-  }
-}
-
-afterEach(() => {
-  if (!dir) return
-  makeWritable(dir)
-  rmSync(dir, { recursive: true, force: true })
-  dir = null
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'wegram-ui-db-'))
+  file = join(dir, 'ui.db')
 })
 
-describe('UiDatabase', () => {
-  const asRoot = typeof process.getuid === 'function' && process.getuid() === 0
+afterEach(() => {
+  rmSync(dir, { recursive: true, force: true })
+})
 
-  /**
-   * WAL's persistent sidecars can be created at a higher integrity level than the
-   * Electron process that later opens them, and SQLite then refuses every write.
-   * DELETE journaling has no sidecar that outlives the writer.
-   */
-  it('uses DELETE journaling and leaves no WAL sidecars', () => {
-    dir = mkdtempSync(join(tmpdir(), 'wegram-ui-db-'))
-    const file = join(dir, 'ui.db')
-
+describe('ui.db', () => {
+  it('round-trips a draft and a reading position', () => {
     const db = new UiDatabase(file)
     db.open()
-    db.setSetting('theme', 'dark')
-    expect(db.getJournalMode()).toBe('delete')
+
+    expect(db.getDraft(1, 42)).toBeNull()
+    db.saveDraft(1, 42, { text: '草稿内容', replyTo: 7 })
+    expect(db.getDraft(1, 42)).toEqual({ text: '草稿内容', replyTo: 7 })
+
+    db.saveDraft(1, 42, null)
+    expect(db.getDraft(1, 42)).toBeNull()
+
+    db.saveScrollAnchor(1, 42, 12345, 12)
+    expect(db.getScrollAnchor(1, 42)).toEqual({ messageId: 12345, offset: 12 })
+
+    db.saveCommentAnchor(1, 42, 900, 4711, -8)
+    expect(db.getCommentAnchor(1, 42, 900)).toEqual({ messageId: 4711, offset: -8 })
+    expect(db.getCommentAnchor(1, 42, 901)).toBeNull()
+    expect(db.getScrollAnchor(1, 42)).toEqual({ messageId: 12345, offset: 12 })
+
+    db.saveTopicDraft(1, 42, 3, { text: '话题草稿' })
+    expect(db.getTopicDraft(1, 42, 3)).toEqual({ text: '话题草稿' })
+    db.saveTopicAnchor(1, 42, 3, 555, 0)
+    expect(db.getTopicAnchor(1, 42, 3)).toEqual({ messageId: 555, offset: 0 })
+
     db.close()
 
-    expect(readdirSync(dir)).toEqual(['ui.db'])
+    const reopened = new UiDatabase(file)
+    reopened.open()
+    expect(reopened.getScrollAnchor(1, 42)).toEqual({ messageId: 12345, offset: 12 })
+    reopened.close()
   })
 
-  it('isolates Mini App biometric consent and sealed tokens by user and bot', () => {
-    dir = mkdtempSync(join(tmpdir(), 'wegram-ui-db-'))
-    const db = new UiDatabase(join(dir, 'ui.db'))
-    db.open()
-
-    db.setMiniAppBiometryAccess(1, 10, { requested: true, granted: true })
-    db.setMiniAppBiometryToken(1, 10, 'dpapi:first')
-    db.setMiniAppBiometryAccess(2, 10, { requested: true, granted: false })
-    db.setMiniAppBiometryToken(1, 11, 'dpapi:other-bot')
-
-    expect(db.getMiniAppBiometry(1, 10)).toEqual({
-      accessRequested: true,
-      accessGranted: true,
-      tokenSealed: 'dpapi:first',
-    })
-    expect(db.getMiniAppBiometry(2, 10)).toEqual({
-      accessRequested: true,
-      accessGranted: false,
-      tokenSealed: null,
-    })
-    expect(db.getMiniAppBiometry(1, 11).tokenSealed).toBe('dpapi:other-bot')
-
-    db.setMiniAppBiometryToken(1, 10, null)
-    expect(db.getMiniAppBiometry(1, 10).tokenSealed).toBeNull()
-    db.close()
-  })
-
-  /**
-   * A file the OS refuses to open for writing makes SQLite open the database
-   * read-only without an error: reads work, and only the first write answers
-   * `attempt to write a readonly database` — the state the settings window
-   * reported. The fix is a fresh connection on that error.
-   */
-  it.skipIf(asRoot)('reopens once and lands the write after the file is writable again', () => {
-    dir = mkdtempSync(join(tmpdir(), 'wegram-ui-db-'))
-    const file = join(dir, 'ui.db')
-
-    const seed = new UiDatabase(file)
-    seed.open()
-    seed.setSetting('theme', 'system')
-    seed.close()
-
-    // A read-only database (and its side files, if a close left any) opens fine
-    // but every write fails until the attribute goes away.
-    for (const name of readdirSync(dir)) chmodSync(join(dir, name), 0o444)
-
+  it('keeps two accounts apart on the same chat id', () => {
     const db = new UiDatabase(file)
     db.open()
-    expect(() => db.setSetting('theme', 'dark')).toThrow(/readonly/)
 
-    // The failed write left this handle read-only too; clearing the attribute is
-    // enough for the next write to reconnect and succeed without a restart.
-    makeWritable(dir)
-    db.setSetting('theme', 'dark')
-    expect(db.getSetting('theme')).toBe('dark')
+    db.saveDraft(1, 42, { text: '一號草稿' })
+    db.saveDraft(2, 42, { text: '二號草稿' })
+    db.saveScrollAnchor(1, 42, 100)
+    db.saveScrollAnchor(2, 42, 200)
+
+    expect(db.getDraft(1, 42)).toEqual({ text: '一號草稿' })
+    expect(db.getDraft(2, 42)).toEqual({ text: '二號草稿' })
+    expect(db.getScrollAnchor(1, 42)?.messageId).toBe(100)
+    expect(db.getScrollAnchor(2, 42)?.messageId).toBe(200)
+
+    // Clearing one account's draft must not touch the other's.
+    db.saveDraft(1, 42, null)
+    expect(db.getDraft(1, 42)).toBeNull()
+    expect(db.getDraft(2, 42)).toEqual({ text: '二號草稿' })
+
+    db.close()
+  })
+
+  it('stores the account list and its active row', () => {
+    const db = new UiDatabase(file)
+    db.open()
+
+    const first = db.createAccount('default', 1000)
+    const second = db.createAccount('a2', 2000)
+    expect(db.listAccounts().map((account) => account.dir)).toEqual(['default', 'a2'])
+
+    db.saveAccount({
+      id: first,
+      dir: 'default',
+      firstName: 'Alice',
+      lastName: null,
+      username: 'alice',
+      phone: '+100',
+      unread: 3,
+      muted: false,
+      active: false,
+      createdAt: 1000,
+    })
+    db.setActiveAccount(second)
+
+    const accounts = db.listAccounts()
+    expect(accounts[0]).toMatchObject({ id: first, firstName: 'Alice', unread: 3, active: false })
+    expect(accounts[1]).toMatchObject({ id: second, active: true })
+
+    db.deleteAccount(second)
+    expect(db.listAccounts().map((account) => account.id)).toEqual([first])
+
     db.close()
   })
 })

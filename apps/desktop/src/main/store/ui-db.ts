@@ -2,12 +2,34 @@ import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
+import { FIRST_ACCOUNT_DIR, FIRST_ACCOUNT_ID } from '../accounts/ids'
 import { createLogger } from '../util'
 
 export interface DraftRecord {
   text: string
   replyTo?: number
 }
+
+/**
+ * One row of `accounts` (design doc §15): the account list the app keeps, as
+ * opposed to anything TDLib knows — an account there is just a client with its
+ * own directory.
+ */
+export interface StoredAccount {
+  id: number
+  dir: string
+  firstName: string | null
+  lastName: string | null
+  username: string | null
+  phone: string | null
+  unread: number
+  muted: boolean
+  active: boolean
+  createdAt: number
+}
+
+/** Bumped whenever a table's shape changes; `PRAGMA user_version` remembers it. */
+const SCHEMA_VERSION = 2
 
 export interface MiniAppBiometryRecord {
   accessRequested: boolean
@@ -64,24 +86,38 @@ const SCHEMA = `
 -- stale across launches. One connection writes this store, and its writes are tiny.
 PRAGMA journal_mode = DELETE;
 
+-- 多账号 (design doc §15): one row per signed-in account. TDLib has no account
+-- list of its own — an account *is* a client with its own database directory —
+-- so this table is the app's model of which clients exist. The dir column names
+-- the storage directory under userData/tdlib/; the migrated first account keeps
+-- 'default', which is what the single-account build already wrote, so an update
+-- never has to move a real session.
 CREATE TABLE IF NOT EXISTS accounts (
   id            INTEGER PRIMARY KEY,
-  phone         TEXT,
+  dir           TEXT NOT NULL UNIQUE,
   first_name    TEXT,
   last_name     TEXT,
   username      TEXT,
+  phone         TEXT,
+  unread        INTEGER NOT NULL DEFAULT 0,
+  muted         INTEGER NOT NULL DEFAULT 0,
   is_active     INTEGER NOT NULL DEFAULT 0,
   created_at    INTEGER NOT NULL
 );
 
+-- A chat's draft and reading position, per account: a TDLib chat id is only
+-- unique inside one account, so leaving the account out of the key would let two
+-- accounts share (and overwrite) each other's drafts (§15).
 CREATE TABLE IF NOT EXISTS chat_ui_state (
-  chat_id          INTEGER PRIMARY KEY,
+  account_id       INTEGER NOT NULL,
+  chat_id          INTEGER NOT NULL,
   draft_text       TEXT,
   draft_entities   TEXT,
   draft_reply_to   INTEGER,
   scroll_anchor_id INTEGER,
   scroll_offset    INTEGER,
-  last_painted_at  INTEGER
+  last_painted_at  INTEGER,
+  PRIMARY KEY (account_id, chat_id)
 );
 
 -- One reading position per comment thread (§9.8). The key is the *commented*
@@ -89,12 +125,13 @@ CREATE TABLE IF NOT EXISTS chat_ui_state (
 -- hold many open threads. Missing row = the reader never scrolled: the panel
 -- opens at the top of the thread.
 CREATE TABLE IF NOT EXISTS comment_ui_state (
+  account_id       INTEGER NOT NULL,
   chat_id          INTEGER NOT NULL,
   message_id       INTEGER NOT NULL,
   anchor_id        INTEGER NOT NULL,
   anchor_offset    INTEGER NOT NULL DEFAULT 0,
   last_painted_at  INTEGER NOT NULL,
-  PRIMARY KEY (chat_id, message_id)
+  PRIMARY KEY (account_id, chat_id, message_id)
 );
 
 -- 话题 (design doc §9.12): one draft and one reading position per topic, the
@@ -103,6 +140,7 @@ CREATE TABLE IF NOT EXISTS comment_ui_state (
 -- table rather than an extra column, because SQLite cannot widen a primary key
 -- in place.
 CREATE TABLE IF NOT EXISTS topic_ui_state (
+  account_id       INTEGER NOT NULL,
   chat_id          INTEGER NOT NULL,
   topic_id         INTEGER NOT NULL,
   draft_text       TEXT,
@@ -110,7 +148,7 @@ CREATE TABLE IF NOT EXISTS topic_ui_state (
   scroll_anchor_id INTEGER,
   scroll_offset    INTEGER,
   last_painted_at  INTEGER,
-  PRIMARY KEY (chat_id, topic_id)
+  PRIMARY KEY (account_id, chat_id, topic_id)
 );
 
 CREATE TABLE IF NOT EXISTS app_settings (
@@ -164,7 +202,10 @@ export class UiDatabase {
     // is the usual SQLite default for a single-owner file.
     const db = new DatabaseSync(this.file, { timeout: 5_000 })
     try {
+      const legacy = this.renameLegacyTables(db)
       db.exec(SCHEMA)
+      if (legacy) this.copyLegacyRows(db)
+      db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`)
     } catch (error) {
       // A store already stuck in WAL with sidecars this process cannot write can
       // still be read; its writes already fail with the clear SQLITE_READONLY
@@ -173,6 +214,96 @@ export class UiDatabase {
       logger.warn('ui.db answered readonly during setup; continuing read-only')
     }
     return db
+  }
+
+  /**
+   * Moves a single-account store out of the way of the account-keyed schema.
+   *
+   * SQLite cannot widen a primary key in place, so the three UI tables are
+   * renamed here and the new ones are created by `SCHEMA`; the rows are copied
+   * under the first account's id afterwards. Answers whether anything was moved.
+   */
+  private renameLegacyTables(db: DatabaseSync): boolean {
+    const legacyChat = this.hasTable(db, 'chat_ui_state')
+      && !this.hasColumn(db, 'chat_ui_state', 'account_id')
+    if (!legacyChat) return false
+
+    logger.info('migrating ui.db to the per-account layout')
+    db.exec('BEGIN')
+    try {
+      for (const table of ['chat_ui_state', 'comment_ui_state', 'topic_ui_state']) {
+        if (this.hasTable(db, table) && !this.hasColumn(db, table, 'account_id')) {
+          db.exec(`ALTER TABLE ${table} RENAME TO ${table}_legacy`)
+        }
+      }
+      // The v1 `accounts` table was declared but never written by a single
+      // version of the app; the new one has different columns, so it is rebuilt.
+      if (this.hasTable(db, 'accounts') && !this.hasColumn(db, 'accounts', 'dir')) {
+        db.exec('DROP TABLE accounts')
+      }
+      db.exec('COMMIT')
+      return true
+    } catch (error) {
+      db.exec('ROLLBACK')
+      throw error
+    }
+  }
+
+  /** Copies the single-account rows under account 1, then drops the old tables. */
+  private copyLegacyRows(db: DatabaseSync): void {
+    db.exec('BEGIN')
+    try {
+      if (this.hasTable(db, 'chat_ui_state_legacy')) {
+        db.exec(`
+          INSERT INTO chat_ui_state
+            (account_id, chat_id, draft_text, draft_entities, draft_reply_to,
+             scroll_anchor_id, scroll_offset, last_painted_at)
+          SELECT ${FIRST_ACCOUNT_ID}, chat_id, draft_text, draft_entities, draft_reply_to,
+                 scroll_anchor_id, scroll_offset, last_painted_at
+          FROM chat_ui_state_legacy`)
+        db.exec('DROP TABLE chat_ui_state_legacy')
+      }
+      if (this.hasTable(db, 'comment_ui_state_legacy')) {
+        db.exec(`
+          INSERT INTO comment_ui_state
+            (account_id, chat_id, message_id, anchor_id, anchor_offset, last_painted_at)
+          SELECT ${FIRST_ACCOUNT_ID}, chat_id, message_id, anchor_id, anchor_offset, last_painted_at
+          FROM comment_ui_state_legacy`)
+        db.exec('DROP TABLE comment_ui_state_legacy')
+      }
+      if (this.hasTable(db, 'topic_ui_state_legacy')) {
+        db.exec(`
+          INSERT INTO topic_ui_state
+            (account_id, chat_id, topic_id, draft_text, draft_reply_to,
+             scroll_anchor_id, scroll_offset, last_painted_at)
+          SELECT ${FIRST_ACCOUNT_ID}, chat_id, topic_id, draft_text, draft_reply_to,
+                 scroll_anchor_id, scroll_offset, last_painted_at
+          FROM topic_ui_state_legacy`)
+        db.exec('DROP TABLE topic_ui_state_legacy')
+      }
+      // The one session on disk becomes account 1, still the active one; the
+      // manager settles the row's profile fields when the client reports them.
+      db.prepare(
+        `INSERT OR IGNORE INTO accounts (id, dir, is_active, created_at)
+         VALUES (?, ?, 1, ?)`,
+      ).run(FIRST_ACCOUNT_ID, FIRST_ACCOUNT_DIR, Date.now())
+      db.exec('COMMIT')
+    } catch (error) {
+      db.exec('ROLLBACK')
+      throw error
+    }
+  }
+
+  private hasTable(db: DatabaseSync, table: string): boolean {
+    const row = db
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?")
+      .get(table) as { name: string } | undefined
+    return row !== undefined
+  }
+
+  private hasColumn(db: DatabaseSync, table: string, column: string): boolean {
+    const rows = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>
+    return rows.some((row) => row.name === column)
   }
 
   /**
@@ -216,47 +347,12 @@ export class UiDatabase {
     }
   }
 
-  getDraft(chatId: number): DraftRecord | null {
-    const row = this.require()
-      .prepare('SELECT draft_text, draft_reply_to FROM chat_ui_state WHERE chat_id = ?')
-      .get(chatId) as { draft_text: string | null; draft_reply_to: number | null } | undefined
-
-    if (!row?.draft_text) return null
-    return {
-      text: row.draft_text,
-      ...(row.draft_reply_to == null ? {} : { replyTo: Number(row.draft_reply_to) }),
-    }
-  }
-
-  saveDraft(chatId: number, draft: DraftRecord | null): void {
-    this.write((db) => {
-      if (!draft || draft.text.trim().length === 0) {
-        db.prepare(
-          `INSERT INTO chat_ui_state (chat_id, draft_text, draft_reply_to, last_painted_at)
-           VALUES (?, NULL, NULL, ?)
-           ON CONFLICT(chat_id) DO UPDATE SET draft_text = NULL, draft_reply_to = NULL, last_painted_at = excluded.last_painted_at`,
-        ).run(chatId, Date.now())
-        return
-      }
-
-      db.prepare(
-        `INSERT INTO chat_ui_state (chat_id, draft_text, draft_reply_to, last_painted_at)
-         VALUES (?, ?, ?, ?)
-         ON CONFLICT(chat_id) DO UPDATE SET
-           draft_text = excluded.draft_text,
-           draft_reply_to = excluded.draft_reply_to,
-           last_painted_at = excluded.last_painted_at`,
-      ).run(chatId, draft.text, draft.replyTo ?? null, Date.now())
-    })
-  }
-
-  /** 话题内草稿: the same record as a chat's, keyed by (chat, topic). */
-  getTopicDraft(chatId: number, topicId: number): DraftRecord | null {
+  getDraft(accountId: number, chatId: number): DraftRecord | null {
     const row = this.require()
       .prepare(
-        'SELECT draft_text, draft_reply_to FROM topic_ui_state WHERE chat_id = ? AND topic_id = ?',
+        'SELECT draft_text, draft_reply_to FROM chat_ui_state WHERE account_id = ? AND chat_id = ?',
       )
-      .get(chatId, topicId) as
+      .get(accountId, chatId) as
       { draft_text: string | null; draft_reply_to: number | null } | undefined
 
     if (!row?.draft_text) return null
@@ -266,49 +362,102 @@ export class UiDatabase {
     }
   }
 
-  saveTopicDraft(chatId: number, topicId: number, draft: DraftRecord | null): void {
+  saveDraft(accountId: number, chatId: number, draft: DraftRecord | null): void {
     this.write((db) => {
       if (!draft || draft.text.trim().length === 0) {
         db.prepare(
-          `INSERT INTO topic_ui_state (chat_id, topic_id, draft_text, draft_reply_to, last_painted_at)
+          `INSERT INTO chat_ui_state (account_id, chat_id, draft_text, draft_reply_to, last_painted_at)
            VALUES (?, ?, NULL, NULL, ?)
-           ON CONFLICT(chat_id, topic_id) DO UPDATE SET
-             draft_text = NULL, draft_reply_to = NULL, last_painted_at = excluded.last_painted_at`,
-        ).run(chatId, topicId, Date.now())
+           ON CONFLICT(account_id, chat_id) DO UPDATE SET draft_text = NULL, draft_reply_to = NULL, last_painted_at = excluded.last_painted_at`,
+        ).run(accountId, chatId, Date.now())
         return
       }
 
       db.prepare(
-        `INSERT INTO topic_ui_state (chat_id, topic_id, draft_text, draft_reply_to, last_painted_at)
+        `INSERT INTO chat_ui_state (account_id, chat_id, draft_text, draft_reply_to, last_painted_at)
          VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT(chat_id, topic_id) DO UPDATE SET
+         ON CONFLICT(account_id, chat_id) DO UPDATE SET
            draft_text = excluded.draft_text,
            draft_reply_to = excluded.draft_reply_to,
            last_painted_at = excluded.last_painted_at`,
-      ).run(chatId, topicId, draft.text, draft.replyTo ?? null, Date.now())
+      ).run(accountId, chatId, draft.text, draft.replyTo ?? null, Date.now())
+    })
+  }
+
+  /** 话题内草稿: the same record as a chat's, keyed by (chat, topic). */
+  getTopicDraft(accountId: number, chatId: number, topicId: number): DraftRecord | null {
+    const row = this.require()
+      .prepare(
+        'SELECT draft_text, draft_reply_to FROM topic_ui_state WHERE account_id = ? AND chat_id = ? AND topic_id = ?',
+      )
+      .get(accountId, chatId, topicId) as
+      { draft_text: string | null; draft_reply_to: number | null } | undefined
+
+    if (!row?.draft_text) return null
+    return {
+      text: row.draft_text,
+      ...(row.draft_reply_to == null ? {} : { replyTo: Number(row.draft_reply_to) }),
+    }
+  }
+
+  saveTopicDraft(
+    accountId: number,
+    chatId: number,
+    topicId: number,
+    draft: DraftRecord | null,
+  ): void {
+    this.write((db) => {
+      if (!draft || draft.text.trim().length === 0) {
+        db.prepare(
+          `INSERT INTO topic_ui_state (account_id, chat_id, topic_id, draft_text, draft_reply_to, last_painted_at)
+           VALUES (?, ?, ?, NULL, NULL, ?)
+           ON CONFLICT(account_id, chat_id, topic_id) DO UPDATE SET
+             draft_text = NULL, draft_reply_to = NULL, last_painted_at = excluded.last_painted_at`,
+        ).run(accountId, chatId, topicId, Date.now())
+        return
+      }
+
+      db.prepare(
+        `INSERT INTO topic_ui_state (account_id, chat_id, topic_id, draft_text, draft_reply_to, last_painted_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(account_id, chat_id, topic_id) DO UPDATE SET
+           draft_text = excluded.draft_text,
+           draft_reply_to = excluded.draft_reply_to,
+           last_painted_at = excluded.last_painted_at`,
+      ).run(accountId, chatId, topicId, draft.text, draft.replyTo ?? null, Date.now())
     })
   }
 
   /** 话题内阅读位置; `messageId: null` means "the reader was at the bottom". */
-  saveTopicAnchor(chatId: number, topicId: number, messageId: number | null, offset = 0): void {
+  saveTopicAnchor(
+    accountId: number,
+    chatId: number,
+    topicId: number,
+    messageId: number | null,
+    offset = 0,
+  ): void {
     this.write((db) => {
       db.prepare(
-        `INSERT INTO topic_ui_state (chat_id, topic_id, scroll_anchor_id, scroll_offset, last_painted_at)
-         VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT(chat_id, topic_id) DO UPDATE SET
+        `INSERT INTO topic_ui_state (account_id, chat_id, topic_id, scroll_anchor_id, scroll_offset, last_painted_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(account_id, chat_id, topic_id) DO UPDATE SET
            scroll_anchor_id = excluded.scroll_anchor_id,
            scroll_offset = excluded.scroll_offset,
            last_painted_at = excluded.last_painted_at`,
-      ).run(chatId, topicId, messageId, offset, Date.now())
+      ).run(accountId, chatId, topicId, messageId, offset, Date.now())
     })
   }
 
-  getTopicAnchor(chatId: number, topicId: number): { messageId: number; offset: number } | null {
+  getTopicAnchor(
+    accountId: number,
+    chatId: number,
+    topicId: number,
+  ): { messageId: number; offset: number } | null {
     const row = this.require()
       .prepare(
-        'SELECT scroll_anchor_id, scroll_offset FROM topic_ui_state WHERE chat_id = ? AND topic_id = ?',
+        'SELECT scroll_anchor_id, scroll_offset FROM topic_ui_state WHERE account_id = ? AND chat_id = ? AND topic_id = ?',
       )
-      .get(chatId, topicId) as
+      .get(accountId, chatId, topicId) as
       { scroll_anchor_id: number | null; scroll_offset: number | null } | undefined
     if (row?.scroll_anchor_id == null) return null
     return { messageId: Number(row.scroll_anchor_id), offset: Number(row.scroll_offset ?? 0) }
@@ -403,16 +552,21 @@ export class UiDatabase {
    * `messageId: null` is meaningful: it means "the reader was at the bottom" and
    * is what makes reopening the chat land on the newest message.
    */
-  saveScrollAnchor(chatId: number, messageId: number | null, offset = 0): void {
+  saveScrollAnchor(
+    accountId: number,
+    chatId: number,
+    messageId: number | null,
+    offset = 0,
+  ): void {
     this.write((db) => {
       db.prepare(
-        `INSERT INTO chat_ui_state (chat_id, scroll_anchor_id, scroll_offset, last_painted_at)
-         VALUES (?, ?, ?, ?)
-         ON CONFLICT(chat_id) DO UPDATE SET
+        `INSERT INTO chat_ui_state (account_id, chat_id, scroll_anchor_id, scroll_offset, last_painted_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(account_id, chat_id) DO UPDATE SET
            scroll_anchor_id = excluded.scroll_anchor_id,
            scroll_offset = excluded.scroll_offset,
            last_painted_at = excluded.last_painted_at`,
-      ).run(chatId, messageId, offset, Date.now())
+      ).run(accountId, chatId, messageId, offset, Date.now())
     })
   }
 
@@ -423,38 +577,143 @@ export class UiDatabase {
    *
    * No row at all is the default: the discussion view opens at its top.
    */
-  saveCommentAnchor(chatId: number, messageId: number, anchorId: number, offset = 0): void {
+  saveCommentAnchor(
+    accountId: number,
+    chatId: number,
+    messageId: number,
+    anchorId: number,
+    offset = 0,
+  ): void {
     this.write((db) => {
       db.prepare(
-        `INSERT INTO comment_ui_state (chat_id, message_id, anchor_id, anchor_offset, last_painted_at)
-         VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT(chat_id, message_id) DO UPDATE SET
+        `INSERT INTO comment_ui_state (account_id, chat_id, message_id, anchor_id, anchor_offset, last_painted_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(account_id, chat_id, message_id) DO UPDATE SET
            anchor_id = excluded.anchor_id,
            anchor_offset = excluded.anchor_offset,
            last_painted_at = excluded.last_painted_at`,
-      ).run(chatId, messageId, anchorId, offset, Date.now())
+      ).run(accountId, chatId, messageId, anchorId, offset, Date.now())
     })
   }
 
   getCommentAnchor(
+    accountId: number,
     chatId: number,
     messageId: number,
   ): { messageId: number; offset: number } | null {
     const row = this.require()
       .prepare(
-        'SELECT anchor_id, anchor_offset FROM comment_ui_state WHERE chat_id = ? AND message_id = ?',
+        'SELECT anchor_id, anchor_offset FROM comment_ui_state WHERE account_id = ? AND chat_id = ? AND message_id = ?',
       )
-      .get(chatId, messageId) as { anchor_id: number; anchor_offset: number | null } | undefined
+      .get(accountId, chatId, messageId) as
+      { anchor_id: number; anchor_offset: number | null } | undefined
     if (row == null) return null
     return { messageId: Number(row.anchor_id), offset: Number(row.anchor_offset ?? 0) }
   }
 
-  getScrollAnchor(chatId: number): { messageId: number; offset: number } | null {
+  getScrollAnchor(accountId: number, chatId: number): { messageId: number; offset: number } | null {
     const row = this.require()
-      .prepare('SELECT scroll_anchor_id, scroll_offset FROM chat_ui_state WHERE chat_id = ?')
-      .get(chatId) as { scroll_anchor_id: number | null; scroll_offset: number | null } | undefined
+      .prepare(
+        'SELECT scroll_anchor_id, scroll_offset FROM chat_ui_state WHERE account_id = ? AND chat_id = ?',
+      )
+      .get(accountId, chatId) as
+      { scroll_anchor_id: number | null; scroll_offset: number | null } | undefined
     if (row?.scroll_anchor_id == null) return null
     return { messageId: Number(row.scroll_anchor_id), offset: Number(row.scroll_offset ?? 0) }
+  }
+
+  // ---- 多账号 (design doc §15) -------------------------------------------------
+
+  /** Every account the app keeps, oldest first — the order the switcher draws. */
+  listAccounts(): StoredAccount[] {
+    const rows = this.require()
+      .prepare(
+        `SELECT id, dir, first_name, last_name, username, phone, unread, muted, is_active, created_at
+         FROM accounts ORDER BY id`,
+      )
+      .all() as Array<{
+      id: number
+      dir: string
+      first_name: string | null
+      last_name: string | null
+      username: string | null
+      phone: string | null
+      unread: number
+      muted: number
+      is_active: number
+      created_at: number
+    }>
+    return rows.map((row) => ({
+      id: Number(row.id),
+      dir: row.dir,
+      firstName: row.first_name,
+      lastName: row.last_name,
+      username: row.username,
+      phone: row.phone,
+      unread: Number(row.unread),
+      muted: row.muted === 1,
+      active: row.is_active === 1,
+      createdAt: Number(row.created_at),
+    }))
+  }
+
+  /**
+   * Reserves a row for a new account and answers its id. The directory is the
+   * account's identity on disk (`userData/tdlib/<dir>`), so it is unique.
+   */
+  createAccount(dir: string, createdAt = Date.now()): number {
+    let id = 0
+    this.write((db) => {
+      const result = db
+        .prepare('INSERT INTO accounts (dir, created_at) VALUES (?, ?)')
+        .run(dir, createdAt) as { lastInsertRowid: number | bigint }
+      id = Number(result.lastInsertRowid)
+    })
+    return id
+  }
+
+  /** Writes the whole row: the manager owns the values, this only persists them. */
+  saveAccount(account: StoredAccount): void {
+    this.write((db) => {
+      db.prepare(
+        `INSERT INTO accounts
+           (id, dir, first_name, last_name, username, phone, unread, muted, is_active, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           dir = excluded.dir,
+           first_name = excluded.first_name,
+           last_name = excluded.last_name,
+           username = excluded.username,
+           phone = excluded.phone,
+           unread = excluded.unread,
+           muted = excluded.muted,
+           is_active = excluded.is_active`,
+      ).run(
+        account.id,
+        account.dir,
+        account.firstName,
+        account.lastName,
+        account.username,
+        account.phone,
+        account.unread,
+        account.muted ? 1 : 0,
+        account.active ? 1 : 0,
+        account.createdAt,
+      )
+    })
+  }
+
+  /** Exactly one account is the shell's; the rest stay signed in in the background. */
+  setActiveAccount(id: number): void {
+    this.write((db) => {
+      db.prepare('UPDATE accounts SET is_active = (id = ?)').run(id)
+    })
+  }
+
+  deleteAccount(id: number): void {
+    this.write((db) => {
+      db.prepare('DELETE FROM accounts WHERE id = ?').run(id)
+    })
   }
 
   private require(): DatabaseSync {

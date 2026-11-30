@@ -28,25 +28,25 @@ try {
   db.open()
 
   check('journal mode', db.getJournalMode(), 'delete')
-  check('empty draft', db.getDraft(42), null)
-  db.saveDraft(42, { text: '草稿内容', replyTo: 7 })
-  check('draft roundtrip', db.getDraft(42), { text: '草稿内容', replyTo: 7 })
+  check('empty draft', db.getDraft(1, 42), null)
+  db.saveDraft(1, 42, { text: '草稿内容', replyTo: 7 })
+  check('draft roundtrip', db.getDraft(1, 42), { text: '草稿内容', replyTo: 7 })
 
-  db.saveDraft(42, null)
-  check('draft cleared', db.getDraft(42), null)
+  db.saveDraft(1, 42, null)
+  check('draft cleared', db.getDraft(1, 42), null)
 
   check('empty setting', db.getSetting('theme'), null)
   db.setSetting('theme', 'dark')
   check('setting roundtrip', db.getSetting('theme'), 'dark')
 
-  db.saveScrollAnchor(42, 12345, 12)
-  check('scroll anchor', db.getScrollAnchor(42), { messageId: 12345, offset: 12 })
+  db.saveScrollAnchor(1, 42, 12345, 12)
+  check('scroll anchor', db.getScrollAnchor(1, 42), { messageId: 12345, offset: 12 })
 
-  check('no comment anchor yet', db.getCommentAnchor(42, 900), null)
-  db.saveCommentAnchor(42, 900, 4711, -8)
-  check('comment anchor', db.getCommentAnchor(42, 900), { messageId: 4711, offset: -8 })
-  check('another thread is untouched', db.getCommentAnchor(42, 901), null)
-  check('the chat anchor is untouched', db.getScrollAnchor(42), { messageId: 12345, offset: 12 })
+  check('no comment anchor yet', db.getCommentAnchor(1, 42, 900), null)
+  db.saveCommentAnchor(1, 42, 900, 4711, -8)
+  check('comment anchor', db.getCommentAnchor(1, 42, 900), { messageId: 4711, offset: -8 })
+  check('another thread is untouched', db.getCommentAnchor(1, 42, 901), null)
+  check('the chat anchor is untouched', db.getScrollAnchor(1, 42), { messageId: 12345, offset: 12 })
 
   db.setMiniAppBiometryAccess(7, 26, { requested: true, granted: true })
   db.setMiniAppBiometryToken(7, 26, 'dpapi:sealed-token')
@@ -67,8 +67,8 @@ try {
   const reopened = new UiDatabase(file)
   reopened.open()
   check('setting after reopen', reopened.getSetting('theme'), 'dark')
-  check('anchor after reopen', reopened.getScrollAnchor(42), { messageId: 12345, offset: 12 })
-  check('comment anchor after reopen', reopened.getCommentAnchor(42, 900), {
+  check('anchor after reopen', reopened.getScrollAnchor(1, 42), { messageId: 12345, offset: 12 })
+  check('comment anchor after reopen', reopened.getCommentAnchor(1, 42, 900), {
     messageId: 4711,
     offset: -8,
   })

@@ -5,6 +5,7 @@ import { AppError, RECENT_EMOJI_LIMIT } from '@wegram/protocol'
 import type { AppInfo, ConnectionState, MessageTextSize, SendKey } from '@wegram/protocol'
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, nativeImage, shell } from 'electron'
 
+import { FIRST_ACCOUNT_ID } from '../accounts/ids'
 import { canLaunchAtLogin, getLaunchAtLogin, setLaunchAtLogin } from '../autostart'
 import { closeLoginWindow } from '../login-window'
 import { drop, hold } from '../media/leases'
@@ -127,6 +128,12 @@ export function createHandlers({
   onMediaCleared,
 }: HandlerDeps): IpcHandlerMap {
   const biometry = createMiniAppBiometry(uiDb)
+  /**
+   * 多账号: the shell's drafts and reading positions belong to the account it is
+   * showing. Until the account manager lands there is exactly one account, the
+   * directory the single-account build wrote (main/accounts/ids.ts).
+   */
+  const uiAccount = FIRST_ACCOUNT_ID
   /**
    * The viewer's own downloads (open / save / copy / reveal) outrank the
    * transcript's background fetches, so the file the reader is acting on wins.
@@ -458,6 +465,7 @@ export function createHandlers({
     'ui:saveDraft': (payload) => {
       if (payload.topicId !== undefined) {
         uiDb.saveTopicDraft(
+          uiAccount,
           payload.chatId,
           payload.topicId,
           payload.text.trim().length
@@ -470,6 +478,7 @@ export function createHandlers({
         return
       }
       uiDb.saveDraft(
+        uiAccount,
         payload.chatId,
         payload.text.trim().length
           ? {
@@ -481,11 +490,12 @@ export function createHandlers({
     },
     'ui:getDraft': (payload) =>
       payload.topicId === undefined
-        ? uiDb.getDraft(payload.chatId)
-        : uiDb.getTopicDraft(payload.chatId, payload.topicId),
+        ? uiDb.getDraft(uiAccount, payload.chatId)
+        : uiDb.getTopicDraft(uiAccount, payload.chatId, payload.topicId),
     'ui:saveAnchor': (payload) => {
       if (payload.topicId !== undefined) {
         uiDb.saveTopicAnchor(
+          uiAccount,
           payload.chatId,
           payload.topicId,
           payload.messageId,
@@ -494,6 +504,7 @@ export function createHandlers({
         return
       }
       uiDb.saveScrollAnchor(
+        uiAccount,
         payload.chatId,
         payload.messageId,
         payload.messageId === null ? 0 : payload.offset,
@@ -501,17 +512,19 @@ export function createHandlers({
     },
     'ui:getAnchor': (payload) =>
       payload.topicId === undefined
-        ? uiDb.getScrollAnchor(payload.chatId)
-        : uiDb.getTopicAnchor(payload.chatId, payload.topicId),
+        ? uiDb.getScrollAnchor(uiAccount, payload.chatId)
+        : uiDb.getTopicAnchor(uiAccount, payload.chatId, payload.topicId),
     'ui:saveCommentAnchor': (payload) => {
       uiDb.saveCommentAnchor(
+        uiAccount,
         payload.chatId,
         payload.messageId,
         payload.anchorMessageId,
         payload.offset,
       )
     },
-    'ui:getCommentAnchor': (payload) => uiDb.getCommentAnchor(payload.chatId, payload.messageId),
+    'ui:getCommentAnchor': (payload) =>
+      uiDb.getCommentAnchor(uiAccount, payload.chatId, payload.messageId),
     'ui:getRecentEmoji': () => readRecentEmoji(uiDb),
     'ui:saveRecentEmoji': (payload) => {
       uiDb.setSetting(RECENT_EMOJI_KEY, JSON.stringify(payload.emoji.slice(0, RECENT_EMOJI_LIMIT)))
