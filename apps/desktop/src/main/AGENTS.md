@@ -67,8 +67,12 @@ notifications.ts    desktop toasts from TDLib's notification stream; suppresses 
 autostart.ts        设置 → 通用 → 开机自启: the OS login item is the source of truth (read on
                     every settings:get, never mirrored in ui.db); writing it needs a packaged
                     build, because a dev run's execPath is node_modules' electron.exe
-tray.ts / tray-icon.ts  the Windows notification-area icon (best-effort: logs and carries
-                    on when the session has no notification area)
+tray.ts / tray-icon.ts / tray-badge.ts  the Windows notification-area icon (best-effort:
+                    logs and carries on when the session has no notification area).
+                    tray-badge.ts draws the unread dot into the icon's BGRA bitmap
+                    (nativeImage.toBitmap → dots → createFromBitmap): the area has no
+                    badge API, and 16 px cannot show a legible count, so the number
+                    stays in the tooltip and the icon only says "something is unread"
 ipc/router.ts       per-channel zod validation, typed handler map, Result envelope
 ipc/handlers.ts     one handler per invoke channel
 accounts/           多账号 (design doc §15): manager.ts owns one TDLib client per

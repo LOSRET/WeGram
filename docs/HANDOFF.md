@@ -1818,6 +1818,10 @@ sign to merge them.
    `accounts:switch` refuses a row whose login never finished, and the switcher offers
    删除 for such leftovers (`signedIn` on the DTO); the second mock account is labelled
    账号 N because both fixtures share one identity.
+   **Tray badge (2026-11-30)**: the unread dot is drawn into the icon itself
+   (`main/tray-badge.ts`, `toBitmap` → dots → `createFromBitmap`) because the
+   notification area has no badge API; both variants are built once and swapped.
+   The count stays in the tooltip — 16 px cannot show a legible number.
 
 ### 9.3 话题(论坛群): protocol + adapter landed, UI pending
 
