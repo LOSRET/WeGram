@@ -34,6 +34,17 @@ try {
   Pop-Location
 }
 if (-not $electronExe -or -not (Test-Path $electronExe)) { throw "electron binary not found: $electronExe" }
+
+# This repo sits under D:\vibe-coding, which carries an inheritable Low mandatory
+# label, and Windows starts an executable at the *file's* integrity level (measured
+# here: parent High + file Low -> Low token). A Low app then spawns a Low browser,
+# which cannot hand a URL to the user's already-running High browser -- every
+# external link stalls on Edge's "existing instance is running with elevated
+# privileges" prompt. Relabel this dist before launching: idempotent, and
+# reinstalling Electron resets the label, so it is redone on every launch.
+& icacls (Split-Path $electronExe) /setintegritylevel '(OI)(CI)High' | Out-Null
+& icacls $electronExe /setintegritylevel High | Out-Null
+
 if (-not (Test-Path (Join-Path $appDir 'out\main\index.js'))) {
   throw "out\ is missing — run 'pnpm build' first"
 }
