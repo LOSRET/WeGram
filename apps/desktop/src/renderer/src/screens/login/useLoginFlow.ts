@@ -58,6 +58,14 @@ export interface LoginFlow {
  * Renderer half of `main/login-window.ts`. The window owns no chat state: it
  * only follows auth events, so the two windows never both hydrate the chat store.
  */
+/** 多账号: the account this window was opened for (`#login/3`), `null` otherwise. */
+function loginAccountId(): number | null {
+  const segment = window.location.hash.split('/')[1]
+  if (segment === undefined) return null
+  const id = Number(segment)
+  return Number.isInteger(id) && id > 0 ? id : null
+}
+
 export function useLoginFlow(): LoginFlow {
   /** `null` until `auth:state` answers: the form must not flash before we know. */
   const [auth, setAuth] = useState<AuthState | null>(null)
@@ -82,11 +90,19 @@ export function useLoginFlow(): LoginFlow {
 
   useEffect(() => {
     let alive = true
+    /**
+     * 多账号: this window signs in one account (`#login?account=3`). Every account's
+     * auth/boot events are broadcast, so the window has to drop the others — the
+     * shell's account would otherwise drive the QR screen.
+     */
+    const accountId = loginAccountId()
     const unsubscribe = window.tg.on('evt:auth', (event) => {
+      if (accountId !== null && event.accountId !== accountId) return
       sawAuthEvent.current = true
       setAuth(event.payload)
     })
     const unsubscribeBoot = window.tg.on('evt:boot', (event) => {
+      if (accountId !== null && event.accountId !== accountId) return
       sawBootEvent.current = true
       setBoot(event.payload)
     })

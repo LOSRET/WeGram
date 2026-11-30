@@ -70,8 +70,13 @@ export interface HandlerDeps {
   onActiveChanged?: (runtime: AccountRuntime) => void
   /** An account row changed without the activation changing (logout, remove). */
   onAccountsChanged?: () => void
-  /** A freshly added account needs its login window. */
-  onOpenLogin?: () => void
+  /** A freshly added account needs its own login window. */
+  onOpenLoginFor?: (accountId: number) => void
+  /**
+   * 多账号: which account a window's auth calls belong to. The login window is
+   * bound to the account it signs in; every other window uses the active one.
+   */
+  accountForSender?: (senderId: number) => number | undefined
   store: SettingsStore
   uiDb: UiDatabase
   info: AppInfo
@@ -90,7 +95,7 @@ export interface HandlerDeps {
    * Opens the shell window and dismisses the login window. Called by the login
    * window's 进入 button; the caller guards that authorization finished.
    */
-  onLoginEnter: () => void
+  onLoginEnter: (accountId: number) => void
   /**
    * Marks that this run's sign-in was user-driven. The shell opens by itself
    * when such a login completes; only a session restored at startup stops on
@@ -126,7 +131,8 @@ export function createHandlers({
   accounts,
   onActiveChanged,
   onAccountsChanged,
-  onOpenLogin,
+  onOpenLoginFor,
+  accountForSender,
   store,
   uiDb,
   info,
@@ -147,6 +153,11 @@ export function createHandlers({
    * directory the single-account build wrote (main/accounts/ids.ts).
    */
   const uiAccount = FIRST_ACCOUNT_ID
+  /** The account a window's `auth:*` calls answer for (see HandlerDeps). */
+  const accountIdFor = (senderId: number): number =>
+    accountForSender?.(senderId) ?? accounts.activeIdValue()
+  const adapterFor = (senderId: number): TelegramAdapter =>
+    accounts.find(accountIdFor(senderId))?.adapter ?? adapter
   /**
    * The viewer's own downloads (open / save / copy / reveal) outrank the
    * transcript's background fetches, so the file the reader is acting on wins.
@@ -186,49 +197,56 @@ export function createHandlers({
      * exist until this lands. A stale click (authorization lost in the meantime)
      * is refused rather than opening an empty shell.
      */
-    'login:enter': () => {
-      if (adapter.getAuthState().kind !== 'ready') {
+    'login:enter': (_payload, context) => {
+      const accountId = accountIdFor(context.senderId)
+      if (adapterFor(context.senderId).getAuthState().kind !== 'ready') {
         throw new AppError('auth_required', '还没有完成登录')
       }
-      onLoginEnter()
+      onLoginEnter(accountId)
     },
     'login:close': () => {
       closeLoginWindow()
     },
 
-    'auth:state': () => adapter.getAuthState(),
-    'boot:state': () => adapter.getBootState(),
-    'auth:start': (payload) => {
+    /*
+     * 多账号: the auth block answers for the calling window's account. A login
+     * window is bound to the account it signs in (accounts/add opens one), so
+     * 添加账号 never has to make the new client active — the shell keeps showing
+     * the account the reader was on.
+     */
+    'auth:state': (_payload, context) => adapterFor(context.senderId).getAuthState(),
+    'boot:state': (_payload, context) => adapterFor(context.senderId).getBootState(),
+    'auth:start': (payload, context) => {
       onAuthInteraction()
-      return adapter.submitPhone(payload.phone)
+      return adapterFor(context.senderId).submitPhone(payload.phone)
     },
-    'auth:code': (payload) => {
+    'auth:code': (payload, context) => {
       onAuthInteraction()
-      return adapter.submitCode(payload.code)
+      return adapterFor(context.senderId).submitCode(payload.code)
     },
-    'auth:password': (payload) => {
+    'auth:password': (payload, context) => {
       onAuthInteraction()
-      return adapter.submitPassword(payload.password)
+      return adapterFor(context.senderId).submitPassword(payload.password)
     },
-    'auth:signup': (payload) => {
+    'auth:signup': (payload, context) => {
       onAuthInteraction()
-      return adapter.signUp(payload)
+      return adapterFor(context.senderId).signUp(payload)
     },
-    'auth:qr': () => {
+    'auth:qr': (_payload, context) => {
       onAuthInteraction()
-      return adapter.requestQrCode()
+      return adapterFor(context.senderId).requestQrCode()
     },
-    'auth:reset': () => {
+    'auth:reset': (_payload, context) => {
       onAuthInteraction()
-      return adapter.restartAuth()
+      return adapterFor(context.senderId).restartAuth()
     },
-    'auth:logout': async () => {
+    'auth:logout': async (_payload, context) => {
       // 设置 draws the account that is leaving; it must not stay up showing an
       // identity that no longer exists (design doc §9.11.5).
       closeSettingsWindow()
-      await adapter.logout()
+      await adapterFor(context.senderId).logout()
     },
-    'auth:me': () => adapter.me(),
+    'auth:me': (_payload, context) => adapterFor(context.senderId).me(),
 
     'accounts:list': () => accounts.views(),
     /**
@@ -237,32 +255,30 @@ export function createHandlers({
      * rebinds the handlers first, because every channel below `adapter` must now
      * answer for the new account.
      */
-    'accounts:switch': async (payload) => {
+    'accounts:switch': (payload) => {
       const target = accounts.find(payload.id)
       if (!target) throw new AppError('internal', '账号不存在')
-      // An account added but never signed in has no live client; starting it
-      // first turns the switch into "show its login window" instead of landing
-      // the shell on an idle adapter.
-      await accounts.ensureStarted(target)
+      // A row whose login never finished has no shell to show; 添加账号 owns that
+      // path (its window is bound to the account), so a switch refuses instead of
+      // landing the shell on an idle client.
+      if (target.auth.kind !== 'ready') {
+        throw new AppError('internal', '该账号还没有完成登录')
+      }
       const runtime = accounts.activate(payload.id)
       onActiveChanged?.(runtime)
       return { auth: runtime.auth, accounts: accounts.views() }
     },
     /**
-     * 添加账号: a new row and its client, made active so the login window's
-     * `auth:*` calls land on it. The shell steps aside until it is signed in.
+     * 添加账号: a new row and its client, with a login window bound to it. The
+     * account is *not* activated — the shell keeps showing the one the reader is
+     * on, and 进入 in that window switches to the new account.
      */
     'accounts:add': async () => {
       if (accounts.all().length >= MAX_ACCOUNTS) {
         throw new AppError('internal', `最多只能同时登录 ${MAX_ACCOUNTS} 个账号`)
       }
       const runtime = await accounts.add()
-      // The new row becomes the one the shell answers for; without this the
-      // manager would still report the previous account as active while the
-      // handlers already answer for the new client.
-      accounts.activate(runtime.account.id)
-      onActiveChanged?.(runtime)
-      onOpenLogin?.()
+      onOpenLoginFor?.(runtime.account.id)
       return { id: runtime.account.id }
     },
     /**

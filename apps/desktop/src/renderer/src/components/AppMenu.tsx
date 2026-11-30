@@ -26,6 +26,8 @@ export function AppMenu({ x, y, onClose, onOpenSettings }: AppMenuProps) {
   const accounts = useAppStore((state) => state.accounts)
   const activeAccountId = useAppStore((state) => state.activeAccountId)
   const [busy, setBusy] = useState(false)
+  /** Rows left behind by an add that never finished (cancelled, or the app quit). */
+  const stale = accounts.filter((account) => !account.signedIn && !account.active)
 
   const toggleTheme = async (): Promise<void> => {
     onClose()
@@ -64,8 +66,22 @@ export function AppMenu({ x, y, onClose, onOpenSettings }: AppMenuProps) {
   }
 
   /**
-   * 添加账号 opens a login window; main makes the new account active so the
-   * window's `auth:*` calls land on it, and the shell steps aside until then.
+   * Drops a row whose login never finished. Main refuses the active account and
+   * any signed-in one (its TDLib session on disk would be orphaned).
+   */
+  const removeAccount = async (id: number): Promise<void> => {
+    onClose()
+    try {
+      const next = await invoke('accounts:remove', { id })
+      useAppStore.getState().setAccounts(next)
+    } catch (error) {
+      useAppStore.getState().setError(errorMessage(error))
+    }
+  }
+
+  /**
+   * 添加账号 opens a login window bound to a fresh account; the shell stays on the
+   * account the reader is looking at, and 进入 in that window switches.
    */
   const addAccount = async (): Promise<void> => {
     onClose()
@@ -111,6 +127,18 @@ export function AppMenu({ x, y, onClose, onOpenSettings }: AppMenuProps) {
           {account.active ? '✓ ' : ''}
           {accountName(account)}
           {account.unread > 0 ? ` (${account.unread})` : ''}
+        </button>
+      ))}
+      {stale.length > 0 ? (
+        <div className="wx-context-menu__caption">未完成的登录</div>
+      ) : null}
+      {stale.map((account) => (
+        <button
+          key={`remove-${account.id}`}
+          className="wx-context-menu__item wx-context-menu__item--danger"
+          onClick={() => void removeAccount(account.id)}
+        >
+          删除「{accountName(account)}」
         </button>
       ))}
       {accounts.length > 0 ? (

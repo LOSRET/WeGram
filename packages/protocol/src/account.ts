@@ -29,6 +29,12 @@ export const accountSchema = z.object({
   /** The account the shell is showing; exactly one row is true. */
   active: z.boolean(),
   /**
+   * A client that finished signing in. 添加账号 creates the row before its login
+   * window does anything, and a row left behind by an interrupted add has no
+   * client at all — the switcher offers to delete exactly those.
+   */
+  signedIn: z.boolean(),
+  /**
    * Which implementation serves it. A development build can mix a mock fixture
    * account with a real one, so this is per row rather than per process.
    */

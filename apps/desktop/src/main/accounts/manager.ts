@@ -12,7 +12,7 @@ import { createAdapter } from '../telegram'
 import type { AdapterEvent, TelegramAdapter } from '../telegram/adapter'
 import type { Logger } from '../util'
 import { sessionFor } from './dirs'
-import { FIRST_ACCOUNT_DIR } from './ids'
+import { FIRST_ACCOUNT_DIR, FIRST_ACCOUNT_ID } from './ids'
 
 /**
  * 多账号: how many accounts one app keeps. Three is the official desktop client's
@@ -71,6 +71,13 @@ export interface AccountManagerDeps {
 
 export class AccountManager {
   private readonly runtimes = new Map<number, AccountRuntime>()
+  /**
+   * 多账号: which account a window's auth calls belong to. The login window is
+   * bound to the account it signs in, so `auth:*` from it can land on a client
+   * that is not the active one — that is what lets 添加账号 leave the current
+   * account on screen.
+   */
+  private readonly senders = new Map<number, number>()
   private activeId = 0
 
   constructor(private readonly deps: AccountManagerDeps) {}
@@ -171,6 +178,10 @@ export class AccountManager {
    * has no "my profile" event; `authorizationStateReady` carries it once.
    */
   private rememberProfile(runtime: AccountRuntime, me: Self): void {
+    // A cancelled 添加账号 removes the row while its client may still finish the
+    // mock QR login; saving the profile then would resurrect the row through the
+    // upsert (seen in the 2026-11-30 run: a deleted account came back signed in).
+    if (!this.runtimes.has(runtime.account.id)) return
     const account = runtime.account
     const firstName = me.firstName
     const lastName = me.lastName ?? null
@@ -202,6 +213,13 @@ export class AccountManager {
     return this.all().map((runtime) => {
       const me = runtime.auth.kind === 'ready' ? runtime.auth.me : null
       const firstName = runtime.account.firstName ?? me?.firstName ?? ''
+      // The mock adapter serves one fixture identity, so two mock rows would read
+      // as the same account. Naming the second one keeps the switcher honest until
+      // the fixtures grow a per-account seed.
+      const name =
+        runtime.adapter.kind === 'mock' && runtime.account.id !== FIRST_ACCOUNT_ID
+          ? `${firstName} · 账号 ${runtime.account.id}`
+          : firstName
       const lastName = runtime.account.lastName ?? me?.lastName ?? null
       const username = runtime.account.username ?? me?.username ?? null
       const phone = runtime.account.phone ?? me?.phone ?? null
@@ -209,7 +227,7 @@ export class AccountManager {
       return {
         id: runtime.account.id,
         dir: runtime.account.dir,
-        firstName,
+        firstName: name,
         ...(lastName === null || lastName === '' ? {} : { lastName }),
         ...(username === null || username === '' ? {} : { username }),
         ...(phone === null || phone === '' ? {} : { phone }),
@@ -217,6 +235,7 @@ export class AccountManager {
         unread: runtime.unread.total,
         muted: runtime.account.muted,
         active: runtime.account.id === this.activeId,
+        signedIn: runtime.auth.kind === 'ready',
         kind: runtime.adapter.kind,
       }
     })
@@ -238,12 +257,6 @@ export class AccountManager {
     await this.start(runtime)
     this.deps.onAccountsChanged?.()
     return runtime
-  }
-
-  /** Starts a runtime's client once. A background row that was never started
-   * cannot be switched to — the shell would land on an idle client. */
-  async ensureStarted(runtime: AccountRuntime): Promise<void> {
-    await this.start(runtime)
   }
 
   private async start(runtime: AccountRuntime): Promise<void> {
@@ -286,6 +299,18 @@ export class AccountManager {
     if (!this.runtimes.delete(accountId)) return
     this.deps.uiDb.deleteAccount(accountId)
     this.deps.onAccountsChanged?.()
+  }
+
+  bindSender(senderId: number, accountId: number): void {
+    this.senders.set(senderId, accountId)
+  }
+
+  accountForSender(senderId: number): number | undefined {
+    return this.senders.get(senderId)
+  }
+
+  unbindSender(senderId: number): void {
+    this.senders.delete(senderId)
   }
 
   /** Another account the shell could show after one is signed out. */

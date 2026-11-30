@@ -125,10 +125,14 @@ export function App() {
     const unsubscribers = [
       window.tg.on('evt:auth', (event) => {
         track(event.seq)
+        // 多账号: the shell holds one account's data. A login window's stream (or a
+        // background account's) must not repaint this window's header.
+        if (event.accountId !== useAppStore.getState().activeAccountId) return
         store.setAuth(event.payload)
       }),
       window.tg.on('evt:connection', (event) => {
         track(event.seq)
+        if (event.accountId !== useAppStore.getState().activeAccountId) return
         store.setConnection(event.payload)
       }),
       /**

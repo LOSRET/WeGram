@@ -15,7 +15,9 @@ app-window.ts       the ONE BrowserWindow factory (security webPreferences, rout
                     centerOnDisplay, showWhenReady) and repaintWindowChrome (background +
                     title strip after a theme switch)
 windows.ts          the shell window: geometry, theme repaint, minimize↔viewer wiring
-login-window.ts     the frameless 280×373 login BrowserWindow (#login), close/refocus
+login-window.ts     the frameless 280×373 login BrowserWindow (#login/<accountId>),
+                    close/refocus; the hash names the account it signs in, and main binds
+                    its webContents to that account (see accounts/ and ipc/router.ts)
 viewer.ts           the 图片和视频 window; unowned on purpose (see below), pins/hides it
 settings-window.ts  the 设置 window: frameless 640×558, NOT parented (design doc §9.11);
                     the shell's close, 退出登录 and before-quit close it explicitly
@@ -76,10 +78,14 @@ accounts/           多账号 (design doc §15): manager.ts owns one TDLib clien
                     "which session directory" rule (account 1 keeps `default`, the
                     test DCs keep `test`, `WEGRAM_TDLIB_DIR` redirects account 1);
                     ids.ts is the migrated first account. The shell shows one
-                    account at a time: `accounts:switch` / `add` / `logout` call
+                    account at a time: `accounts:switch` / `logout` call
                     `onActiveChanged`, which rebinds the whole IPC table
                     (`unregisterIpc` + `registerIpc`) to the new client — never add a
-                    per-channel account id to make switching "cheap". Cap is
+                    per-channel account id to make switching "cheap". `accounts:add`
+                    does *not* activate: it opens a bound login window. A login window
+                    is bound to its account (manager.bindSender + `#login/<id>`), which is
+                    what lets 添加账号 leave the current shell alone and makes closing
+                    that window a clean cancel. Cap is
                     MAX_ACCOUNTS = 3 (accounts:add refuses a fourth); accounts:remove only
                     takes a background row that never finished signing in — an active or
                     signed-in account must go through 退出该账号, or its TDLib session is

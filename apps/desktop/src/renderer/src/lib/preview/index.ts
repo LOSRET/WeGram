@@ -817,6 +817,7 @@ function previewAccounts(auth: AuthState): Account[] {
       unread: 0,
       muted: false,
       active: true,
+      signedIn: ready !== null,
       kind: 'mock',
     },
   ]

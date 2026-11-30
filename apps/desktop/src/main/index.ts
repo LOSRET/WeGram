@@ -94,6 +94,14 @@ let authInteracted = false
  */
 /** 缓存上限 is applied once per account per signed-in session (see applyCacheLimit). */
 const cacheLimitApplied = new Set<number>()
+/**
+ * 多账号: the account 添加账号 is signing in. Its login window is bound to that
+ * account (not to the active one); closing it before the client is ready cancels
+ * the add and drops the row, leaving the account on screen untouched.
+ */
+let pendingLogin: { accountId: number } | null = null
+/** 多账号: republishes the account list from the window layer (bootstrap owns it). */
+let refreshAccounts: (() => void) | null = null
 
 
 loadDotEnv()
@@ -249,11 +257,18 @@ async function bootstrap(): Promise<void> {
       return
     }
     // The shell holds one account's data: only the active account may repaint it.
-    if (!accounts || accountId !== accounts.activeIdValue()) return
-    // Windows follow authorization, not the renderer: the shell may only exist
-    // while an account is signed in (see syncWindowsToAuth).
-    if (event.type === 'auth') syncWindowsToAuth(event.state)
-    if (event.type === 'connection') lastConnection = event.state
+    // A login window is the exception — it signs in its own account, which may not
+    // be the active one yet, and that account must reach *it* without touching the
+    // shell's windows. So the bypass below is limited to publishing.
+    const isActive = accounts !== null && accountId === accounts.activeIdValue()
+    const signingIn = pendingLogin?.accountId === accountId
+    if (!accounts || (!isActive && !signingIn)) return
+    if (isActive) {
+      // Windows follow authorization, not the renderer: the shell may only exist
+      // while an account is signed in (see syncWindowsToAuth).
+      if (event.type === 'auth') syncWindowsToAuth(event.state)
+      if (event.type === 'connection') lastConnection = event.state
+    }
     if (bus) publishAdapterEvent(bus, accountId, event)
   }
 
@@ -358,11 +373,14 @@ async function bootstrap(): Promise<void> {
     // suppressed for the new one.
     notifications?.clearActiveChat()
     installHandlers()
+    // 多账号: the list goes first. The shell filters `evt:auth` by its active
+    // account id, so the new account has to be announced before its snapshot or
+    // the header would keep the previous account's name.
+    publishAccountSummary()
     bus?.publish('evt:auth', runtime.auth, runtime.account.id)
     // The rail's online line belongs to the account being shown, and the renderer
     // just cleared its copy along with the account's data.
     bus?.publish('evt:connection', runtime.connection, runtime.account.id)
-    publishAccountSummary()
     syncWindowsToAuth(runtime.auth)
   }
 
@@ -380,6 +398,7 @@ async function bootstrap(): Promise<void> {
       activeName: views.find((view) => view.active)?.firstName ?? '',
     })
   }
+  refreshAccounts = publishAccountSummary
 
   function installHandlers(): void {
     unregisterIpc()
@@ -389,7 +408,8 @@ async function bootstrap(): Promise<void> {
         accounts: manager,
         onActiveChanged: activateAccount,
         onAccountsChanged: publishAccountSummary,
-        onOpenLogin: openLoginWindow,
+        onOpenLoginFor: openLoginFor,
+        accountForSender: (senderId) => manager.accountForSender(senderId),
         store,
         uiDb: db,
         info,
@@ -404,8 +424,18 @@ async function bootstrap(): Promise<void> {
          * from its store, so they are delivered like any other state change.
          */
         onSettingsChange: (settings) => bus?.publish('evt:settings', settings),
-        // The login window's 进入 button: the shell takes over, the login window goes.
-        onLoginEnter: () => showMainWindow(storedTheme(db), 'after-ready'),
+        // The login window's 进入 button: it may be signing in an account that is
+        // not the active one (添加账号), so activation happens here, then the shell
+        // takes over and the login window goes.
+        onLoginEnter: (accountId) => {
+          pendingLogin = null
+          const runtime = accounts?.find(accountId)
+          if (runtime && !accounts?.isActive(accountId)) {
+            accounts?.activate(accountId)
+            activateAccount(runtime)
+          }
+          showMainWindow(storedTheme(db), 'after-ready')
+        },
         onAuthInteraction: () => {
           authInteracted = true
         },
@@ -506,15 +536,59 @@ function applyTheme(theme: 'light' | 'dark'): void {
   bus?.publish('evt:theme', { theme })
 }
 
-/** Opens (or re-focuses) the standalone login window. */
-function openLoginWindow(): BrowserWindow | null {
+/**
+ * 多账号: 添加账号's window. Records the pending login first, so the same window's
+ * `closed` handler can tell a cancel (not signed in yet → drop the row) from a
+ * finished login.
+ */
+function openLoginFor(accountId: number): void {
+  pendingLogin = { accountId }
+  openLoginWindow(accountId)
+}
+
+/**
+ * Opens (or re-focuses) the standalone login window for one account.
+ *
+ * The window is bound to that account twice: the hash tells the renderer which
+ * `evt:auth` stream to follow, and `manager.bindSender` tells main which client
+ * its `auth:*` calls answer for. Closing it before the client is ready is the
+ * cancel path of 添加账号.
+ */
+function openLoginWindow(accountId = accounts?.activeIdValue()): BrowserWindow | null {
+  if (accountId === undefined) return null
   const existing = getLoginWindow()
   if (existing) {
-    if (existing.isMinimized()) existing.restore()
-    existing.focus()
-    return existing
+    if (accounts?.accountForSender(existing.webContents.id) === accountId) {
+      if (existing.isMinimized()) existing.restore()
+      existing.focus()
+      return existing
+    }
+    // One login window at a time: serving another account means starting over.
+    existing.close()
   }
-  return createLoginWindow(storedTheme(uiDb))
+  const win = createLoginWindow(storedTheme(uiDb), accountId)
+  const senderId = win.webContents.id
+  accounts?.bindSender(senderId, accountId)
+  win.once('closed', () => {
+    accounts?.unbindSender(senderId)
+    cancelPendingLogin(accountId)
+  })
+  return win
+}
+
+/**
+ * 多账号: the login window of an added account was closed before it signed in.
+ * The row goes away and the account the shell was showing is untouched — it was
+ * never deactivated, which is what made this a clean cancel.
+ */
+function cancelPendingLogin(accountId: number): void {
+  if (pendingLogin?.accountId !== accountId) return
+  pendingLogin = null
+  const runtime = accounts?.find(accountId)
+  if (!runtime || runtime.auth.kind === 'ready') return
+  void runtime.adapter.stop()
+  accounts?.remove(accountId)
+  refreshAccounts?.()
 }
 
 /**
