@@ -10,6 +10,7 @@ import { editTargetOf } from '../../lib/editTarget'
 import { activeForceReply } from '../../lib/forceReply'
 import { activeReplyKeyboard } from '../../lib/replyKeyboard'
 import { errorMessage, invoke } from '../../lib/ipc'
+import { findChat } from '../../store/reducers'
 import { useAppStore } from '../../store/useAppStore'
 import { Composer } from '../Composer'
 import { ConfirmDialog } from '../ConfirmDialog'
@@ -53,6 +54,8 @@ export function ChatPane() {
   const activeChatId = useAppStore((state) => state.activeChatId)
   const chats = useAppStore((state) => state.chats)
   const archivedChats = useAppStore((state) => state.archivedChats)
+  /** 预览会话: a chat opened from a link belongs to no list but still has a pane. */
+  const previewChats = useAppStore((state) => state.previewChats)
   const messagesByChat = useAppStore((state) => state.messagesByChat)
   const hasMoreByChat = useAppStore((state) => state.hasMoreByChat)
   const replyToByChat = useAppStore((state) => state.replyToByChat)
@@ -163,14 +166,12 @@ export function ChatPane() {
   }, [activeChatId, resetComments, resetInfo])
 
   /**
-   * The open row can be in either list. Reading only `chats` made an archived chat
-   * click open an empty pane: `activeChatId` was set, the summary was not found,
-   * and the pane fell back to the placeholder.
+   * The open row can be in either list, or in the 预览会话 slot when it belongs to
+   * no list at all. Reading only `chats` made an archived chat click open an empty
+   * pane: `activeChatId` was set, the summary was not found, and the pane fell
+   * back to the placeholder.
    */
-  const chat =
-    chats.find((item) => item.id === activeChatId) ??
-    archivedChats.find((item) => item.id === activeChatId) ??
-    null
+  const chat = findChat({ chats, archivedChats, previewChats }, activeChatId)
 
   /**
    * 话题 (design doc §9.12). A forum opens on its topic list: `topicId` is null

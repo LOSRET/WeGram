@@ -364,6 +364,11 @@ The renderer is a sandboxed web page: **no `electron`, no `node:*`, no `tdl`**
   (`supergroupFullInfo.can_get_members`) and draws 搜索群成员 + the grid only when
   that answers true — a subscriber would otherwise see the channel's own face
   pretending to be a member.
+- **"不在归档列"不等于"在主列".** 会话的归属是 TDLib `chat.chat_lists`(空数组 = 不属于任何
+  列表):链接 / `@用户名` / 频道搜索命中打开的预览会话就在那里。`routeChatOps` 按
+  `listed === false` 把它们放进 `previewChats`(右侧面板与「加入」照常,左侧不画行,切走即丢),
+  `findChat` 是面板、列表现行行与定位共用的查找。把 `archived === false` 当成"在主列"时,
+  每个打开过的频道都会在左列留一行(2026-12-01)。
 - **A panel hook is never a boolean.** `useSlidingPanel` returns its control object
   (`{ panel, isOpen, open, close, reset }`) whether or not anything is mounted, so
   `comments ? ' wx-chat--comments' : ''` was always true: the pane kept

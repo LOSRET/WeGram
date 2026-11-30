@@ -7,6 +7,7 @@ import { useEffect } from 'react'
 
 import { classifySeq, needsResync } from './lib/eventSeq'
 import { activateChat } from './lib/openChat'
+import { findChat } from './store/reducers'
 
 /** Page sizes for the re-sync reads — the same ones the panes open with. */
 const RESYNC_CHAT_LIMIT = 100
@@ -245,9 +246,7 @@ export function App() {
         track(event.seq)
         const { chatId, messageId, topicId } = event.payload
         const state = useAppStore.getState()
-        const chat =
-          state.chats.find((item) => item.id === chatId) ??
-          state.archivedChats.find((item) => item.id === chatId)
+        const chat = findChat(state, chatId)
         if (chat) {
           state.requestLocate(chatId, messageId)
           // A forum hit (a notification or the viewer's 定位) names its topic:

@@ -283,9 +283,25 @@ export function createUpdateHandler(deps: UpdateDeps): (update: TdObject) => Pro
        * tells the renderer which list now holds the row.
        */
       case 'updateChatAddedToList':
-      case 'updateChatRemovedFromList':
         await emitChatUpsert(deps, update.chat_id)
         return
+      /**
+       * A removal is not a row update: the chat left the list (退出群聊 here, or
+       * another device), and the refreshed summary would come back with no list at
+       * all, which the column no longer draws — the row would linger forever.
+       */
+      case 'updateChatRemovedFromList': {
+        const list = update.chat_list?._
+        if (list === 'chatListMain' || list === 'chatListArchive') {
+          deps.emit({
+            type: 'chats',
+            ops: [{ op: 'remove', chatId: Number(update.chat_id) }],
+          })
+          return
+        }
+        await emitChatUpsert(deps, update.chat_id)
+        return
+      }
       case 'updateChatTitle':
         if (typeof update.title === 'string') {
           deps.mapper.chatTitles.set(update.chat_id, update.title)

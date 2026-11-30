@@ -39,10 +39,16 @@ export function sortChats(chats: ChatSummary[]): ChatSummary[] {
   })
 }
 
-/** The renderer's two conversation lists (Main and 已归档). */
+/** The renderer's two conversation lists (Main and 已归档), plus the preview slot. */
 export interface ChatLists {
   chats: ChatSummary[]
   archivedChats: ChatSummary[]
+  /**
+   * 预览会话: a chat the reader opened but that belongs to no chat list (a public
+   * channel from a t.me link, an @username, a 频道 search hit). It feeds the pane
+   * and its 加入 bar, and it is never a row of either list — see AppData.
+   */
+  previewChats: ChatSummary[]
 }
 
 /**
@@ -52,6 +58,10 @@ export interface ChatLists {
  * transcript with the row — so the summary's `archived` flag decides which list
  * holds the chat. That one rule covers archiving from the menu, unarchiving, and
  * TDLib moving a chat by itself when it is unarchived on another device.
+ *
+ * `listed === false` is the third destination: the chat belongs to no chat list
+ * at all (a preview opened from a link, or one removed on another device), so it
+ * goes to the preview slot and out of both lists instead of becoming a row.
  *
  * Returns the ids that a `remove` op deleted separately: the caller has to drop
  * their transcripts and paging state too.
@@ -81,24 +91,48 @@ export function routeChatOps(
 ): ChatLists & { removed: number[] } {
   const main = new Map(current.chats.map((chat) => [chat.id, chat]))
   const archive = new Map(current.archivedChats.map((chat) => [chat.id, chat]))
+  const preview = new Map(current.previewChats.map((chat) => [chat.id, chat]))
   const removed: number[] = []
   for (const op of ops) {
     if (op.op === 'upsert') {
       main.delete(op.chat.id)
       archive.delete(op.chat.id)
-      const target = op.chat.archived === true ? archive : main
+      preview.delete(op.chat.id)
+      // A chat belongs to exactly one of the three: 归档 first (a chat can be
+      // listed and archived), then the chats that belong to no list at all.
+      const target =
+        op.chat.archived === true ? archive : op.chat.listed === false ? preview : main
       target.set(op.chat.id, op.chat)
       continue
     }
     main.delete(op.chatId)
     archive.delete(op.chatId)
+    preview.delete(op.chatId)
     removed.push(op.chatId)
   }
   return {
     chats: sortChats([...main.values()]),
     archivedChats: sortChats([...archive.values()]),
+    previewChats: [...preview.values()],
     removed,
   }
+}
+
+/**
+ * The row for one chat, wherever the store keeps it.
+ *
+ * The pane, the column's active row and 定位到聊天位置 all need this lookup, and a
+ * preview chat lives in neither list — reading only `chats`/`archivedChats` made
+ * a chat opened from a link draw as an empty pane.
+ */
+export function findChat(lists: ChatLists, chatId: number | null): ChatSummary | null {
+  if (chatId === null) return null
+  return (
+    lists.chats.find((chat) => chat.id === chatId) ??
+    lists.archivedChats.find((chat) => chat.id === chatId) ??
+    lists.previewChats.find((chat) => chat.id === chatId) ??
+    null
+  )
 }
 
 export function upsertMessage(list: Message[], message: Message): Message[] {

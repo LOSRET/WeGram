@@ -93,6 +93,14 @@ export interface AppData {
    * entry row that leads the conversation list reads its unread total from here.
    */
   archivedChats: ChatSummary[]
+  /**
+   * 预览会话: chats the reader opened that belong to no chat list — a public
+   * channel from a t.me link, an @username or a 频道 search hit, and any chat
+   * TDLib removed from the lists. The pane draws them (and 频道底栏 offers 加入),
+   * the column never does, and at most the open one is kept: switching away drops
+   * it, exactly like the official clients' temporary chat.
+   */
+  previewChats: ChatSummary[]
   activeChatId: number | null
   messagesByChat: Record<number, Message[]>
   /** Ops that arrived before a chat's first page did; replayed by setHistory. */

@@ -29,6 +29,18 @@ export const chatSummarySchema = z.object({
    */
   archived: z.boolean().optional(),
   /**
+   * 会话列表归属 (TDLib `chat.chat_lists`). `false` means the chat belongs to no
+   * chat list at all: the account opened a public channel/group from a t.me link,
+   * an @username or a 频道 search hit and never joined, or someone left it on
+   * another device. The pane still draws it and 频道底栏 still offers 加入, but it
+   * is not a row of 会话列表 — TDLib's list is what that column paints, and the
+   * official clients keep such a chat as a temporary one.
+   *
+   * Absent means listed, so the mock adapter and the browser fixtures need not
+   * fill it in; only the real adapter answers `false`.
+   */
+  listed: z.boolean().optional(),
+  /**
    * 标为未读 (TDLib `chat.is_marked_as_unread`): a flag the reader sets by hand,
    * independent of the unread counter. The row draws a dot, not a count, and the
    * flag is cleared when the chat is opened.

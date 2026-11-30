@@ -29,6 +29,7 @@ import type { MessageHit, SearchScope } from '../lib/messageSearch'
 import { normalizeQuery } from '../lib/search'
 import { useChatAvatarPrefetch } from '../lib/useChatAvatarPrefetch'
 import { useChatPaging } from '../lib/useChatPaging'
+import { findChat } from '../store/reducers'
 import { useAppStore } from '../store/useAppStore'
 import { useGlobalSearch } from '../lib/useGlobalSearch'
 import { useMessageSearch } from '../lib/useMessageSearch'
@@ -86,6 +87,8 @@ export function ChatList({
   // The scrolling view and the box that hosts the floating scrollbar (the
   // latter must be positioned; see `.wx-list__body`).
   const bodyRef = useRef<HTMLDivElement | null>(null)
+  /** 预览会话 (a chat opened from a link): open in the pane, never a row here. */
+  const previewChats = useAppStore((state) => state.previewChats)
   const scrollRef = useRef<HTMLDivElement | null>(null)
 
   /** The row whose right-click menu is open, with the point it opened at. */
@@ -110,13 +113,11 @@ export function ChatList({
   }, [openArchivePanel])
 
   /**
-   * The row whose conversation the pane is showing. It can be in either list, like
-   * the pane's own lookup: an archived forum opens its topics too.
+   * The row whose conversation the pane is showing. It can be in either list or in
+   * the 预览会话 slot (a chat opened from a link belongs to no list), like the
+   * pane's own lookup: an archived forum opens its topics too.
    */
-  const activeChat =
-    chats.find((chat) => chat.id === activeChatId) ??
-    archivedChats.find((chat) => chat.id === activeChatId) ??
-    null
+  const activeChat = findChat({ chats, archivedChats, previewChats }, activeChatId)
   /** A tabs forum draws its topics above the messages, so this column stays a list. */
   const forumLayout = useAppStore((state) =>
     activeChatId === null ? undefined : state.forumLayoutByChat[activeChatId],

@@ -74,6 +74,20 @@ describe('mapChat', () => {
     expect(plain.markedUnread).toBeUndefined()
   })
 
+  it('marks a chat that belongs to no chat list as a preview row', () => {
+    const listed = mapChat(makeContext(), {
+      id: 9,
+      title: 'Listed',
+      type: { _: 'chatTypePrivate' },
+      chat_lists: [{ _: 'chatListMain' }],
+    })
+    const preview = mapChat(makeContext(), { id: 10, type: { _: 'chatTypeSupergroup' } })
+
+    // Only the exception travels: absent means listed, so a mock row need not fill it.
+    expect(listed.listed).toBeUndefined()
+    expect(preview.listed).toBe(false)
+  })
+
   it('treats a zero countdown and an inherited default as unmuted', () => {
     const open = mapChat(makeContext(), {
       id: 3,

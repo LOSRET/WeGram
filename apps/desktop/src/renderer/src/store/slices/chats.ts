@@ -30,11 +30,19 @@ export const createChatsSlice: SliceCreator<ChatActions> = (set, get) => ({
   applyChatOps: (ops) => {
     const state = get()
     const routed = routeChatOps(
-      { chats: state.chats, archivedChats: state.archivedChats },
+      {
+        chats: state.chats,
+        archivedChats: state.archivedChats,
+        previewChats: state.previewChats,
+      },
       ops,
     )
     if (routed.removed.length === 0) {
-      set({ chats: routed.chats, archivedChats: routed.archivedChats })
+      set({
+        chats: routed.chats,
+        archivedChats: routed.archivedChats,
+        previewChats: routed.previewChats,
+      })
       return
     }
 
@@ -61,6 +69,7 @@ export const createChatsSlice: SliceCreator<ChatActions> = (set, get) => ({
     set({
       chats: routed.chats,
       archivedChats: routed.archivedChats,
+      previewChats: routed.previewChats,
       messagesByChat,
       pendingOps,
       hasMoreByChat,
@@ -88,6 +97,17 @@ export const createChatsSlice: SliceCreator<ChatActions> = (set, get) => ({
   /**
    * A chat switch also leaves any topic behind: a forum opens on its topic list
    * (design doc §9.12), never on the last topic of another chat.
+   *
+   * It also drops the 预览会话 that is no longer open. Such a chat belongs to no
+   * list, so nothing else would ever remove it: the official clients dismiss a
+   * preview when the reader walks away, and so does the column.
    */
-  setActiveChat: (activeChatId) => set({ activeChatId, activeTopicId: null }),
+  setActiveChat: (activeChatId) =>
+    set((state) => ({
+      activeChatId,
+      activeTopicId: null,
+      previewChats: state.previewChats.every((chat) => chat.id === activeChatId)
+        ? state.previewChats
+        : state.previewChats.filter((chat) => chat.id === activeChatId),
+    })),
 })

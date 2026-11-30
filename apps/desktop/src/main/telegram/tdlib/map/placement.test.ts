@@ -21,6 +21,7 @@ describe('chatPlacement', () => {
   it('reads a main-list chat and its pinned flag', () => {
     expect(chatPlacement(chat({ positions: [position('chatListMain', true)] }))).toEqual({
       archived: false,
+      listed: true,
       pinned: true,
     })
   })
@@ -33,12 +34,13 @@ describe('chatPlacement', () => {
           positions: [position('chatListArchive', true)],
         }),
       ),
-    ).toEqual({ archived: true, pinned: true })
+    ).toEqual({ archived: true, listed: true, pinned: true })
   })
 
   it('ignores an order-0 position: that means "removed from the list"', () => {
     expect(chatPlacement(chat({ positions: [position('chatListMain', true, 0)] }))).toEqual({
       archived: false,
+      listed: true,
       pinned: false,
     })
   })
@@ -51,10 +53,24 @@ describe('chatPlacement', () => {
           positions: [position('chatListMain', true), position('chatListArchive')],
         }),
       ),
-    ).toEqual({ archived: true, pinned: false })
+    ).toEqual({ archived: true, listed: true, pinned: false })
+  })
+
+  it('reports a chat that belongs to no list at all', () => {
+    // A chat opened from a t.me link or a 频道 search hit: TDLib keeps it without
+    // any chat list, which is what keeps it out of the conversation column.
+    expect(chatPlacement(chat({ chat_lists: [], positions: [] }))).toEqual({
+      archived: false,
+      listed: false,
+      pinned: false,
+    })
   })
 
   it('treats a chat without positions as unpinned', () => {
-    expect(chatPlacement(chat({ positions: [] }))).toEqual({ archived: false, pinned: false })
+    expect(chatPlacement(chat({ positions: [] }))).toEqual({
+      archived: false,
+      listed: true,
+      pinned: false,
+    })
   })
 })

@@ -5,6 +5,7 @@ import {
   EMPTY_MESSAGES,
   PENDING_OPS_LIMIT,
   appendNewerMessages,
+  findChat,
   hasReplayableOps,
   mergeChatList,
   reduceLoadedOps,
@@ -93,7 +94,7 @@ describe('routeChatOps', () => {
   })
 
   it('moves an archived row out of the main list without a remove op', () => {
-    const lists = routeChatOps({ chats: [chat(1), chat(2)], archivedChats: [] }, [
+    const lists = routeChatOps({ chats: [chat(1), chat(2)], archivedChats: [], previewChats: [] }, [
       { op: 'upsert', chat: chat(1, { archived: true }) },
     ])
     expect(lists.chats.map((item) => item.id)).toEqual([2])
@@ -103,15 +104,16 @@ describe('routeChatOps', () => {
   })
 
   it('moves an unarchived row back and keeps one copy of it', () => {
-    const lists = routeChatOps({ chats: [], archivedChats: [chat(1, { archived: true })] }, [
-      { op: 'upsert', chat: chat(1) },
-    ])
+    const lists = routeChatOps(
+      { chats: [], archivedChats: [chat(1, { archived: true })], previewChats: [] },
+      [{ op: 'upsert', chat: chat(1) }],
+    )
     expect(lists.chats.map((item) => item.id)).toEqual([1])
     expect(lists.archivedChats).toEqual([])
   })
 
   it('keeps the archive in the same order as the main list', () => {
-    const lists = routeChatOps({ chats: [], archivedChats: [] }, [
+    const lists = routeChatOps({ chats: [], archivedChats: [], previewChats: [] }, [
       { op: 'upsert', chat: chat(1, { archived: true }) },
       { op: 'upsert', chat: chat(2, { archived: true, pinned: true }) },
       { op: 'upsert', chat: chat(3, { archived: true, lastMessageAt: 1_700_000_100 }) },
@@ -121,12 +123,65 @@ describe('routeChatOps', () => {
 
   it('drops a deleted chat from both lists and reports it', () => {
     const lists = routeChatOps(
-      { chats: [chat(1)], archivedChats: [chat(2, { archived: true })] },
+      { chats: [chat(1)], archivedChats: [chat(2, { archived: true })], previewChats: [] },
       [{ op: 'remove', chatId: 2 }],
     )
     expect(lists.chats.map((item) => item.id)).toEqual([1])
     expect(lists.archivedChats).toEqual([])
     expect(lists.removed).toEqual([2])
+  })
+
+  it('keeps a chat that belongs to no list out of the column', () => {
+    const lists = routeChatOps({ chats: [], archivedChats: [], previewChats: [] }, [
+      { op: 'upsert', chat: chat(9, { listed: false }) },
+    ])
+    expect(lists.chats).toEqual([])
+    expect(lists.archivedChats).toEqual([])
+    // The pane still needs the summary: a preview chat is drawn, never listed.
+    expect(lists.previewChats.map((item) => item.id)).toEqual([9])
+  })
+
+  it('moves a preview chat into the column once it is joined', () => {
+    const lists = routeChatOps(
+      { chats: [], archivedChats: [], previewChats: [chat(9, { listed: false })] },
+      [{ op: 'upsert', chat: chat(9) }],
+    )
+    expect(lists.chats.map((item) => item.id)).toEqual([9])
+    expect(lists.previewChats).toEqual([])
+  })
+
+  it('drops a preview chat on a remove op too', () => {
+    const lists = routeChatOps(
+      { chats: [], archivedChats: [], previewChats: [chat(9, { listed: false })] },
+      [{ op: 'remove', chatId: 9 }],
+    )
+    expect(lists.previewChats).toEqual([])
+    expect(lists.removed).toEqual([9])
+  })
+})
+
+describe('findChat', () => {
+  const row = (id: number, overrides: Partial<ChatSummary> = {}): ChatSummary => ({
+    id,
+    title: `c${id}`,
+    kind: 'private',
+    unread: 0,
+    pinned: false,
+    muted: false,
+    ...overrides,
+  })
+
+  it('finds a row in either list or in the preview slot', () => {
+    const lists = {
+      chats: [row(1)],
+      archivedChats: [row(2, { archived: true })],
+      previewChats: [row(3, { listed: false })],
+    }
+    expect(findChat(lists, 1)?.id).toBe(1)
+    expect(findChat(lists, 2)?.id).toBe(2)
+    expect(findChat(lists, 3)?.id).toBe(3)
+    expect(findChat(lists, 4)).toBeNull()
+    expect(findChat(lists, null)).toBeNull()
   })
 })
 

@@ -40,6 +40,9 @@ export function mapChat(ctx: MapperContext, chat: TdObject): ChatSummary {
     // with nothing new); the row draws a dot from it, so dropping it here made
     // the menu's 标为未读 a no-op on the real adapter.
     ...(chat.is_marked_as_unread === true ? { markedUnread: true } : {}),
+    // 归属: absent means listed. Only a chat that belongs to no chat list carries
+    // the flag, and the renderer keeps those out of the conversation column.
+    ...(placement.listed ? {} : { listed: false }),
     ...(lastReadInbox > 0 ? { lastReadInboxMessageId: lastReadInbox } : {}),
     lastReadOutboxMessageId: Number(chat.last_read_outbox_message_id ?? 0),
     ...(lastMessage ? { lastMessageText: previewContent(lastMessage.content) } : {}),

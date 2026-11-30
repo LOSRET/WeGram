@@ -1,6 +1,7 @@
 import { GENERAL_TOPIC_ID } from '@wegram/protocol'
 
 import { mergeTopicRow, topicArrival, topicReadPatch } from '../../lib/topics'
+import { findChat } from '../reducers'
 import type { SliceCreator, TopicActions } from '../types'
 
 /**
@@ -85,9 +86,7 @@ export const createTopicsSlice: SliceCreator<TopicActions> = (set) => ({
   noteTopicMessages: (chatId, ops) =>
     set((state) => {
       if (ops.length === 0) return {}
-      const chat =
-        state.chats.find((item) => item.id === chatId) ??
-        state.archivedChats.find((item) => item.id === chatId)
+      const chat = findChat(state, chatId)
       // A flat chat has no rows to move, and a forum whose list was never read
       // has no badge on screen: its own page is the first thing it counts from.
       if (chat?.forum !== true) return {}

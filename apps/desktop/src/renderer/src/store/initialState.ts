@@ -18,6 +18,7 @@ export const DATA_DEFAULTS: AppData = {
   messageTextSize: 'standard',
   chats: [],
   archivedChats: [],
+  previewChats: [],
   activeChatId: null,
   messagesByChat: {},
   pendingOps: {},

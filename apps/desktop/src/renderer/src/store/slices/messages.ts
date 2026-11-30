@@ -5,6 +5,7 @@ import {
   PENDING_OPS_LIMIT,
   appendNewerMessages,
   filterOpsForTopic,
+  findChat,
   hasReplayableOps,
   reduceOps,
   splitOpsForWindow,
@@ -147,9 +148,7 @@ export const createMessagesSlice: SliceCreator<MessageActions> = (set) => ({
        * selected) nothing is on screen to patch: dropping them is right, and the
        * first page is fetched again when a topic is opened.
        */
-      const chat =
-        state.chats.find((item) => item.id === chatId) ??
-        state.archivedChats.find((item) => item.id === chatId)
+      const chat = findChat(state, chatId)
       let ops = incoming
       if (chat?.forum === true) {
         const topic = state.historyTopicByChat[chatId]
