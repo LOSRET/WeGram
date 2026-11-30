@@ -69,8 +69,14 @@ tray.ts / tray-icon.ts  the Windows notification-area icon (best-effort: logs an
                     on when the session has no notification area)
 ipc/router.ts       per-channel zod validation, typed handler map, Result envelope
 ipc/handlers.ts     one handler per invoke channel
-accounts/           ids.ts (the migrated first account: id 1, dir `default`) — the
-                    account manager and its runtimes land here next (多账号, v2)
+accounts/           多账号 (design doc §15): manager.ts owns one TDLib client per
+                    account row (ui.db's `accounts`), keeps each client's
+                    auth/boot/connection snapshot, starts them all and forwards
+                    every event tagged with its account; dirs.ts is the pure
+                    "which session directory" rule (account 1 keeps `default`, the
+                    test DCs keep `test`, `WEGRAM_TDLIB_DIR` redirects account 1);
+                    ids.ts is the migrated first account. The shell shows one
+                    account (the active one) — the switcher is the next batch.
 telegram/           adapter.ts (re-export of the seam) / tdlib/ (real adapter) /
                     updates.ts / events.ts / comment-access.ts (the comment permission rule)
                     The seam and the fake adapter are workspace packages:
@@ -272,6 +278,14 @@ change belongs in the adapter.
   (phone/code/password/sign-up/QR/restart) so `index.ts` stays under its size budget;
   `waitRegistration` → `auth:signup` is how a brand-new number finishes. Signing in
   needs an account created by an official app first (see the root `CLAUDE.md`).
+- **多账号: only the active account may repaint the shell.** Every account's client is
+  started (a background account keeps receiving messages), and `accounts/manager.ts`
+  records each one's auth/boot/connection snapshot, but `index.ts` drops a non-active
+  account's events before `syncWindowsToAuth`, the toast and `publishAdapterEvent` — the
+  renderer's store holds exactly one account. The exception is deliberate: the login
+  window of a *new* account will need that account's `auth`/`boot` events, which is the
+  next batch. Do not "fix" the guard by publishing everything; that gives one account's
+  chats to another account's transcript.
 - **Credentials are build-time, and mock is development-only.** `bootstrap()` resolves
   `TELEGRAM_API_ID`/`TELEGRAM_API_HASH` from the environment first, then from
   `__WEGRAM_API_CREDENTIALS__` (inlined by `electron.vite.config.ts`); a packaged build

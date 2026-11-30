@@ -19,8 +19,9 @@ import { SettingsStore } from './store/settings'
 import { cacheLimitBytes } from './storage-usage'
 import { getCacheLimit, getCloseBehavior, getDesktopNotifications } from './store/prefs'
 import { UiDatabase } from './store/ui-db'
-import { FIRST_ACCOUNT_ID } from './accounts/ids'
-import { createAdapter } from './telegram'
+import { envTestDc } from './accounts/dirs'
+import { AccountManager } from './accounts/manager'
+import type { AdapterEvent } from './telegram/adapter'
 import type { TelegramAdapter } from './telegram/adapter'
 import { publishAdapterEvent } from './telegram/events'
 import { EventBus } from './telegram/updates'
@@ -63,7 +64,11 @@ app.setAppUserModelId('dev.wegram.desktop')
 registerMediaScheme()
 
 let mainWindow: BrowserWindow | null = null
+/** 多账号: the active account's client; the manager owns every client's client. */
 let adapter: TelegramAdapter | null = null
+let accounts: AccountManager | null = null
+/** The active account's TDLib connection state; the shell seeds its header from it. */
+let lastConnection: ConnectionState = 'connecting'
 /** Owns the proxy in force (§6.4): the mode, the OS proxy and the reachability retry. */
 let proxyController: ProxyController | null = null
 let bus: EventBus | null = null
@@ -204,21 +209,62 @@ async function bootstrap(): Promise<void> {
   })
   proxyController = controller
 
-  // No apply: the adapter below is created with this answer.
+  // No apply: the account clients below are created with this answer.
   const initialProxy = (await controller.resolve({ apply: false })).active
 
-  const createdAdapter = createAdapter({
+  const sessionOverride = process.env['WEGRAM_TDLIB_DIR']?.trim()
+
+  /**
+   * 多账号: every account's client reports here.
+   *
+   * The shell holds one account's data, so only the active account may repaint a
+   * window or raise a toast; a background account keeps its snapshots in the
+   * manager until the switcher and its unread badge arrive (P3).
+   */
+  const handleAccountEvent = (accountId: number, event: AdapterEvent): void => {
+    if (!accounts || accountId !== accounts.activeIdValue()) return
+    // Windows follow authorization, not the renderer: the shell may only exist
+    // while an account is signed in (see syncWindowsToAuth).
+    if (event.type === 'auth') {
+      syncWindowsToAuth(event.state)
+      // 缓存上限 needs an authorized client, and the shell may open in the same
+      // turn — trimming here is the one moment the ceiling is enforced without
+      // the reader touching 设置 (see applyCacheLimit).
+      if (event.state.kind === 'ready') applyCacheLimit()
+      else cacheLimitApplied = false
+    }
+    if (event.type === 'connection') lastConnection = event.state
+    // A desktop notification is an OS concern: it never crosses IPC.
+    if (event.type === 'notification') {
+      notifications?.notify(event)
+      return
+    }
+    if (bus) publishAdapterEvent(bus, accountId, event)
+  }
+
+  // One TDLib client per account (design doc §15). The manager reads the rows,
+  // creates the clients and activates the one the last run left active.
+  const manager = new AccountManager({
+    userDataDir,
+    uiDb: db,
+    logger,
     ...(apiId > 0 ? { apiId } : {}),
     ...(apiHash ? { apiHash } : {}),
-    userDataDir,
-    initialProxy,
-    initialPreferIpv6: store.get().preferIpv6,
     allowMock: isDev,
     applicationVersion: app.getVersion(),
+    initialProxy,
+    initialPreferIpv6: store.get().preferIpv6,
+    envTestDc: envTestDc(process.env['WEGRAM_TDLIB_TEST_DC']),
+    ...(sessionOverride ? { envSessionDir: sessionOverride } : {}),
+    onEvent: (accountId, event) => handleAccountEvent(accountId, event),
   })
+  accounts = manager
+  manager.load()
+  const createdAdapter = manager.active().adapter
   adapter = createdAdapter
   controller.attach({
-    applyProxy: (config) => createdAdapter.setProxy(config),
+    // The proxy is one decision, but every TDLib client carries its own copy.
+    applyProxy: (config) => manager.setProxy(config),
     testProxy: (config) => createdAdapter.testProxy(config),
   })
   controller.markApplied(initialProxy)
@@ -264,31 +310,6 @@ async function bootstrap(): Promise<void> {
     onOpen: openChatAt,
     // 设置 → 消息通知's master switch, read per delivery (it is local, ui.db state).
     enabled: () => getDesktopNotifications(db),
-  })
-
-  /** The shell seeds its header from this once (`network:connection`, §7.1). */
-  let lastConnection: ConnectionState = 'connecting'
-
-  adapter.onEvent((event) => {
-    // Windows follow authorization, not the renderer: the shell may only exist
-    // while an account is signed in (see syncWindowsToAuth).
-    if (event.type === 'auth') {
-      syncWindowsToAuth(event.state)
-      // 缓存上限 needs an authorized client, and the shell may open in the same
-      // turn — trimming here is the one moment the ceiling is enforced without
-      // the reader touching 设置 (see applyCacheLimit).
-      if (event.state.kind === 'ready') applyCacheLimit()
-      else cacheLimitApplied = false
-    }
-    if (event.type === 'connection') lastConnection = event.state
-    // A desktop notification is an OS concern: it never crosses IPC.
-    if (event.type === 'notification') {
-      notifications?.notify(event)
-      return
-    }
-    // Until the account manager exists there is exactly one account, which is the
-    // directory the single-account build already wrote (main/accounts/ids.ts).
-    if (bus) publishAdapterEvent(bus, FIRST_ACCOUNT_ID, event)
   })
 
   const info: AppInfo = {
@@ -361,12 +382,8 @@ async function bootstrap(): Promise<void> {
     },
   })
 
-  try {
-    await adapter.start()
-    logger.info(`adapter started: ${adapter.kind}`)
-  } catch (error) {
-    logger.error('adapter failed to start:', error instanceof Error ? error.message : error)
-  }
+  await manager.startAll()
+  logger.info(`${manager.all().length} account client(s) started, active ${manager.activeIdValue()}`)
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) openLoginWindow()
@@ -535,7 +552,8 @@ app.on('before-quit', () => {
   destroyTray()
   proxyController?.stop()
   proxyController = null
-  void adapter?.stop()
+  void accounts?.stopAll()
+  accounts = null
   adapter = null
   uiDb?.close()
   uiDb = null
