@@ -16,6 +16,8 @@ const RESYNC_DELAY_MS = 250
 
 export function App() {
   const auth = useAppStore((state) => state.auth)
+  /** 多账号: the account whose data this window holds (see setAccounts). */
+  const activeAccountId = useAppStore((state) => state.activeAccountId)
   const theme = useAppStore((state) => state.theme)
   const messageTextSize = useAppStore((state) => state.messageTextSize)
   const ready = auth.kind === 'ready'
@@ -128,6 +130,14 @@ export function App() {
       window.tg.on('evt:connection', (event) => {
         track(event.seq)
         store.setConnection(event.payload)
+      }),
+      /**
+       * 多账号: the account list the switcher paints. Global channel: it describes
+       * the app, not one account's stream.
+       */
+      window.tg.on('evt:accounts', (event) => {
+        track(event.seq)
+        store.setAccounts(event.payload.accounts)
       }),
       /**
        * 设置 → 外观 (or the OS, while 跟随系统 is on) repaints the shell from here.
@@ -271,9 +281,10 @@ export function App() {
     void (async () => {
       const store = useAppStore.getState()
       try {
-        const [info, authState, settings, connection] = await Promise.all([
+        const [info, authState, accounts, settings, connection] = await Promise.all([
           invoke('app:info'),
           invoke('auth:state'),
+          invoke('accounts:list'),
           invoke('settings:get'),
           /**
            * The shell is created after the login window, so TDLib may already be
@@ -284,6 +295,7 @@ export function App() {
         ])
         store.setInfo(info)
         store.setAuth(authState)
+        store.setAccounts(accounts)
         store.setTheme(settings.theme)
         store.setSendKey(settings.sendKey)
         store.setMessageTextSize(settings.messageTextSize)
@@ -311,7 +323,9 @@ export function App() {
         useAppStore.getState().setError(errorMessage(error))
       }
     })()
-  }, [ready])
+    // 多账号: the list belongs to the account that is showing, so a switch has to
+    // fetch it again even though `ready` never became false.
+  }, [ready, activeAccountId])
 
   /**
    * The shell window only exists once an account is signed in (`login:enter`),
@@ -323,7 +337,9 @@ export function App() {
 
   return (
     <>
-      <MainShell />
+      {/* 多账号: a switch remounts the shell, so no component can keep the old
+          account's list, transcript or scroll position. */}
+      <MainShell key={activeAccountId ?? 0} />
       {showPerfPanel ? <PerfPanel /> : null}
     </>
   )

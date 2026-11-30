@@ -15,11 +15,7 @@ import { createMiniAppBiometry } from '../mini-app-biometry'
 import { resolveProxySecrets, toStoredProxy } from '../proxy'
 import type { ProxyController } from '../proxy-controller'
 import { closeQrWindow, getQrWindow, openQrWindow, qrTarget } from '../qr-window'
-import {
-  closeReportWindow,
-  openReportWindow,
-  reportWindowState,
-} from '../report-window'
+import { closeReportWindow, openReportWindow, reportWindowState } from '../report-window'
 import { instantViewWindowState, openInstantViewWindow } from '../instant-view-window'
 import {
   miniAppMenuState,
@@ -31,6 +27,7 @@ import {
   requestMiniAppClose,
   showMiniAppMenu,
 } from '../mini-app-window'
+import type { AccountManager, AccountRuntime } from '../accounts/manager'
 import type { SettingsStore } from '../store/settings'
 import type { UiDatabase } from '../store/ui-db'
 import type { TelegramAdapter } from '../telegram/adapter'
@@ -63,6 +60,17 @@ import type { IpcHandlerMap } from './router'
 
 export interface HandlerDeps {
   adapter: TelegramAdapter
+  /** 多账号: the account list and the rows the switcher paints. */
+  accounts: AccountManager
+  /**
+   * The account the shell shows changed. Main rebinds the IPC handlers to the new
+   * client, switches the windows and republishes `evt:auth` / `evt:accounts`.
+   */
+  onActiveChanged?: (runtime: AccountRuntime) => void
+  /** An account row changed without the activation changing (logout, remove). */
+  onAccountsChanged?: () => void
+  /** A freshly added account needs its login window. */
+  onOpenLogin?: () => void
   store: SettingsStore
   uiDb: UiDatabase
   info: AppInfo
@@ -114,6 +122,10 @@ export interface HandlerDeps {
  */
 export function createHandlers({
   adapter,
+  accounts,
+  onActiveChanged,
+  onAccountsChanged,
+  onOpenLogin,
   store,
   uiDb,
   info,
@@ -216,6 +228,66 @@ export function createHandlers({
       await adapter.logout()
     },
     'auth:me': () => adapter.me(),
+
+    'accounts:list': () => accounts.views(),
+    /**
+     * 切换账号 is a pointer move, not a login: the target client stays alive, so
+     * the answer is its authorization snapshot plus the refreshed list. Main
+     * rebinds the handlers first, because every channel below `adapter` must now
+     * answer for the new account.
+     */
+    'accounts:switch': async (payload) => {
+      const target = accounts.find(payload.id)
+      if (!target) throw new AppError('internal', '账号不存在')
+      // An account added but never signed in has no live client; starting it
+      // first turns the switch into "show its login window" instead of landing
+      // the shell on an idle adapter.
+      await accounts.ensureStarted(target)
+      const runtime = accounts.activate(payload.id)
+      onActiveChanged?.(runtime)
+      return { auth: runtime.auth, accounts: accounts.views() }
+    },
+    /**
+     * 添加账号: a new row and its client, made active so the login window's
+     * `auth:*` calls land on it. The shell steps aside until it is signed in.
+     */
+    'accounts:add': async () => {
+      const runtime = await accounts.add()
+      // The new row becomes the one the shell answers for; without this the
+      // manager would still report the previous account as active while the
+      // handlers already answer for the new client.
+      accounts.activate(runtime.account.id)
+      onActiveChanged?.(runtime)
+      onOpenLogin?.()
+      return { id: runtime.account.id }
+    },
+    /**
+     * 退出该账号: moves the shell to another account *before* tearing this client
+     * down, so the `closed` that `logOut` produces belongs to a background
+     * account and cannot replace the window that now shows someone else. The row
+     * stays, because the same account can sign in again.
+     */
+    'accounts:logout': async (payload) => {
+      const runtime = accounts.find(payload.id)
+      if (!runtime) throw new AppError('internal', '账号不存在')
+      const fallback = accounts.isActive(payload.id) ? accounts.firstOther(payload.id) : undefined
+      if (fallback) {
+        accounts.activate(fallback.account.id)
+        onActiveChanged?.(fallback)
+      }
+      await runtime.adapter.logout()
+      onAccountsChanged?.()
+      return { auth: accounts.active().auth, accounts: accounts.views() }
+    },
+    /** Drops a background row; the account in use must go through 退出该账号 first. */
+    'accounts:remove': async (payload) => {
+      const runtime = accounts.find(payload.id)
+      if (!runtime) return accounts.views()
+      if (accounts.isActive(payload.id)) throw new AppError('internal', '不能删除正在使用的账号')
+      await runtime.adapter.stop()
+      accounts.remove(payload.id)
+      return accounts.views()
+    },
 
     'chats:list': (payload) => adapter.listChats(payload),
     'chats:prefetchAvatars': (payload) => adapter.prefetchChatAvatars(payload.chatIds),

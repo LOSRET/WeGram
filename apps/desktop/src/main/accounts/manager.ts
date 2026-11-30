@@ -1,4 +1,11 @@
-import type { AuthState, BootState, ConnectionState, ProxyConfig, Self } from '@wegram/protocol'
+import type {
+  Account,
+  AuthState,
+  BootState,
+  ConnectionState,
+  ProxyConfig,
+  Self,
+} from '@wegram/protocol'
 
 import type { StoredAccount, UiDatabase } from '../store/ui-db'
 import { createAdapter } from '../telegram'
@@ -27,6 +34,8 @@ export interface AccountRuntime {
   auth: AuthState
   boot: BootState
   connection: ConnectionState
+  /** The client has been started (or is starting); `start` is idempotent. */
+  started: boolean
 }
 
 export interface AccountManagerDeps {
@@ -45,6 +54,8 @@ export interface AccountManagerDeps {
   envSessionDir?: string
   /** Every event of every account, tagged with the account that produced it. */
   onEvent(accountId: number, event: AdapterEvent): void
+  /** The rows changed (added, activated, removed) and the switcher should repaint. */
+  onAccountsChanged?(): void
 }
 
 export class AccountManager {
@@ -103,6 +114,7 @@ export class AccountManager {
       auth: { kind: 'idle' },
       boot: { kind: 'starting' },
       connection: 'offline',
+      started: false,
     }
     adapter.onEvent((event) => {
       this.record(runtime, event)
@@ -155,6 +167,107 @@ export class AccountManager {
     return [...this.runtimes.values()]
   }
 
+  /**
+   * The rows the switcher paints: the stored profile plus what the signed-in
+   * client knows about itself (a name that was typed on another device).
+   * `active` is derived from the manager so the list can never disagree with
+   * which client the shell talks to.
+   */
+  views(): Account[] {
+    return this.all().map((runtime) => {
+      const me = runtime.auth.kind === 'ready' ? runtime.auth.me : null
+      const firstName = runtime.account.firstName ?? me?.firstName ?? ''
+      const lastName = runtime.account.lastName ?? me?.lastName ?? null
+      const username = runtime.account.username ?? me?.username ?? null
+      const phone = runtime.account.phone ?? me?.phone ?? null
+      const avatarUrl = me?.avatarUrl
+      return {
+        id: runtime.account.id,
+        dir: runtime.account.dir,
+        firstName,
+        ...(lastName === null || lastName === '' ? {} : { lastName }),
+        ...(username === null || username === '' ? {} : { username }),
+        ...(phone === null || phone === '' ? {} : { phone }),
+        ...(avatarUrl === undefined ? {} : { avatarUrl }),
+        unread: 0,
+        muted: runtime.account.muted,
+        active: runtime.account.id === this.activeId,
+        kind: runtime.adapter.kind,
+      }
+    })
+  }
+
+  /**
+   * 添加账号: a fresh row and its client. The caller activates it and opens the
+   * login window; the directory name is the only thing chosen here.
+   */
+  async add(): Promise<AccountRuntime> {
+    const dir = this.freeDir()
+    const id = this.deps.uiDb.createAccount(dir)
+    const row = this.deps.uiDb.listAccounts().find((candidate) => candidate.id === id)
+    if (!row) throw new Error(`account row ${id} was not created`)
+    const runtime = this.createRuntime(row)
+    this.runtimes.set(id, runtime)
+    // The login window's `auth:*` calls need a live client; a failure is a
+    // BootState the window paints, never a rejected add.
+    await this.start(runtime)
+    this.deps.onAccountsChanged?.()
+    return runtime
+  }
+
+  /** Starts a runtime's client once. A background row that was never started
+   * cannot be switched to — the shell would land on an idle client. */
+  async ensureStarted(runtime: AccountRuntime): Promise<void> {
+    await this.start(runtime)
+  }
+
+  private async start(runtime: AccountRuntime): Promise<void> {
+    if (runtime.started) return
+    runtime.started = true
+    try {
+      await runtime.adapter.start()
+    } catch (error) {
+      runtime.started = false
+      this.deps.logger.error(
+        `account ${runtime.account.id} failed to start:`,
+        error instanceof Error ? error.message : String(error),
+      )
+    }
+  }
+
+  /** `a2`, `a3`, … — the first candidate no other account owns. */
+  private freeDir(): string {
+    const used = new Set(this.all().map((runtime) => runtime.account.dir))
+    let index = 2
+    while (used.has(`a${index}`)) index += 1
+    return `a${index}`
+  }
+
+  /**
+   * Makes `accountId` the one the shell shows. The client stays alive: switching
+   * accounts never reconnects and never logs out.
+   */
+  activate(accountId: number): AccountRuntime {
+    const runtime = this.runtimes.get(accountId)
+    if (!runtime) throw new Error(`no account ${accountId}`)
+    this.activeId = accountId
+    this.deps.uiDb.setActiveAccount(accountId)
+    this.deps.onAccountsChanged?.()
+    return runtime
+  }
+
+  /** Drops an account row; its client must already have been stopped by the caller. */
+  remove(accountId: number): void {
+    if (!this.runtimes.delete(accountId)) return
+    this.deps.uiDb.deleteAccount(accountId)
+    this.deps.onAccountsChanged?.()
+  }
+
+  /** Another account the shell could show after one is signed out. */
+  firstOther(accountId: number): AccountRuntime | undefined {
+    return this.all().find((runtime) => runtime.account.id !== accountId)
+  }
+
   active(): AccountRuntime {
     const runtime = this.runtimes.get(this.activeId)
     if (!runtime) throw new Error(`no account ${this.activeId}`)
@@ -174,29 +287,11 @@ export class AccountManager {
   }
 
   /**
-   * Starts every account's client.
-   *
-   * Development is the exception: the mock adapter serves one fixture identity,
-   * so a second instance would present the same demo account twice. Only the
-   * active row starts there, and a mock second account is a UI fixture that does
-   * not exist yet.
+   * Starts every account's client, so a background account keeps receiving its
+   * messages and can be switched to without a reconnect.
    */
   async startAll(): Promise<void> {
-    const runtimes = this.all()
-    const startable =
-      runtimes[0]?.adapter.kind === 'mock'
-        ? runtimes.filter((runtime) => runtime.account.id === this.activeId)
-        : runtimes
-    const results = await Promise.allSettled(startable.map((runtime) => runtime.adapter.start()))
-    results.forEach((result, index) => {
-      if (result.status === 'rejected') {
-        const id = startable[index]?.account.id ?? 0
-        this.deps.logger.error(
-          `account ${id} failed to start:`,
-          result.reason instanceof Error ? result.reason.message : String(result.reason),
-        )
-      }
-    })
+    await Promise.all(this.all().map((runtime) => this.start(runtime)))
   }
 
   /** The proxy in force is one decision, but every client needs the answer. */

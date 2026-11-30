@@ -1,4 +1,5 @@
 import type {
+  Account,
   ChatOp,
   ChatSummary,
   ChatTopic,
@@ -68,6 +69,13 @@ export interface OlderPage {
  */
 export interface AppData {
   auth: AuthState
+  /**
+   * 多账号: every account the app keeps signed in, as the switcher paints it.
+   * activeAccountId is the one this window's data belongs to; switching starts
+   * from a reset, so the two move together (setAccounts).
+   */
+  accounts: Account[]
+  activeAccountId: number | null
   connection: ConnectionState
   info: AppInfo | null
   theme: 'light' | 'dark'
@@ -287,10 +295,22 @@ export interface UiActions {
   noteStickerSetsChanged: () => void
 }
 
+export interface AccountsActions {
+  /** Replaces the list and derives activeAccountId from the row marked active. */
+  setAccounts: (accounts: Account[]) => void
+  /**
+   * 切换账号: clears the account-scoped data (chats, transcripts, drafts in view)
+   * but keeps what belongs to the app itself — info, theme, 发送消息, 消息字号 —
+   * which a plain reset() would also wipe, flipping the shell to light.
+   */
+  switchSession: (auth: AuthState, accounts: Account[]) => void
+}
+
 export interface AppState
   extends
     AppData,
     AuthActions,
+    AccountsActions,
     ChatActions,
     TopicActions,
     MessageActions,

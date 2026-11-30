@@ -319,49 +319,76 @@ async function bootstrap(): Promise<void> {
     userDataPath: userDataDir,
   }
 
-  registerIpc(
-    createHandlers({
-      adapter,
-      store,
-      uiDb: db,
-      info,
-      proxyController: controller,
-      connection: () => lastConnection,
-      // Every window repaints from here: the shell's native strip, the viewer, the
-      // settings window and the shell renderer (via evt:theme). Missing one is how
-      // "I switched to dark and this window stayed light" happens (design doc §9.11.4).
-      onThemeChange: applyTheme,
-      /**
-       * 发送消息 or 消息字号 changed in the settings window: the shell reads both
-       * from its store, so they are delivered like any other state change.
-       */
-      onSettingsChange: (settings) => bus?.publish('evt:settings', settings),
-      // The login window's 进入 button: the shell takes over, the login window goes.
-      onLoginEnter: () => showMainWindow(storedTheme(db), 'after-ready'),
-      onAuthInteraction: () => {
-        authInteracted = true
-      },
-      /**
-       * 定位到聊天位置: the viewer stays open, the shell comes forward above it and
-       * the renderer opens the conversation on that message.
-       */
-      onLocate: openChatAt,
-      /**
-       * Which conversation the shell is showing, so a toast for that chat can be
-       * suppressed while the window is focused (see NotificationCenter).
-       */
-      setActiveChat: (chatId) => notifications?.setActiveChat(chatId),
-      /**
-       * 数据与存储 deleted cache files. The shell drops every cached
-       * `wx-media://` URL and re-downloads what it is showing; the viewer is a
-       * separate window with its own store, so it starts over instead.
-       */
-      onMediaCleared: () => {
-        bus?.publish('evt:mediaCleared', {})
-        reloadViewer()
-      },
-    }),
-  )
+  /**
+   * 多账号: every channel answers for the account the shell shows, so switching
+   * accounts rebinds this table to the new client instead of threading an
+   * account id through every payload. The switcher's own channels talk to the
+   * manager directly, which is why they survive the rebind.
+   */
+  const installHandlers = (): void => {
+    unregisterIpc()
+    registerIpc(
+      createHandlers({
+        adapter: manager.active().adapter,
+        accounts: manager,
+        onActiveChanged: (runtime) => {
+          adapter = runtime.adapter
+          lastConnection = runtime.connection
+          // The shell's transcript belongs to the old account; a toast for the
+          // chat it was showing must not be suppressed for the new one.
+          notifications?.setActiveChat(null)
+          installHandlers()
+          bus?.publish('evt:auth', runtime.auth, runtime.account.id)
+          // The rail's online line belongs to the account being shown, and the
+          // renderer just cleared its copy along with the account's data.
+          bus?.publish('evt:connection', runtime.connection, runtime.account.id)
+          bus?.publish('evt:accounts', { accounts: manager.views() })
+          syncWindowsToAuth(runtime.auth)
+        },
+        onAccountsChanged: () => bus?.publish('evt:accounts', { accounts: manager.views() }),
+        onOpenLogin: openLoginWindow,
+        store,
+        uiDb: db,
+        info,
+        proxyController: controller,
+        connection: () => lastConnection,
+        // Every window repaints from here: the shell's native strip, the viewer, the
+        // settings window and the shell renderer (via evt:theme). Missing one is how
+        // "I switched to dark and this window stayed light" happens (design doc §9.11.4).
+        onThemeChange: applyTheme,
+        /**
+         * 发送消息 or 消息字号 changed in the settings window: the shell reads both
+         * from its store, so they are delivered like any other state change.
+         */
+        onSettingsChange: (settings) => bus?.publish('evt:settings', settings),
+        // The login window's 进入 button: the shell takes over, the login window goes.
+        onLoginEnter: () => showMainWindow(storedTheme(db), 'after-ready'),
+        onAuthInteraction: () => {
+          authInteracted = true
+        },
+        /**
+         * 定位到聊天位置: the viewer stays open, the shell comes forward above it and
+         * the renderer opens the conversation on that message.
+         */
+        onLocate: openChatAt,
+        /**
+         * Which conversation the shell is showing, so a toast for that chat can be
+         * suppressed while the window is focused (see NotificationCenter).
+         */
+        setActiveChat: (chatId) => notifications?.setActiveChat(chatId),
+        /**
+         * 数据与存储 deleted cache files. The shell drops every cached
+         * `wx-media://` URL and re-downloads what it is showing; the viewer is a
+         * separate window with its own store, so it starts over instead.
+         */
+        onMediaCleared: () => {
+          bus?.publish('evt:mediaCleared', {})
+          reloadViewer()
+        },
+      }),
+    )
+  }
+  installHandlers()
 
   // The app starts in the login window, like WeChat: an existing TDLib session
   // lands on the profile step, a fresh one on the phone form. The shell window is
@@ -383,7 +410,9 @@ async function bootstrap(): Promise<void> {
   })
 
   await manager.startAll()
-  logger.info(`${manager.all().length} account client(s) started, active ${manager.activeIdValue()}`)
+  logger.info(
+    `${manager.all().length} account(s) running, active ${manager.activeIdValue()}`,
+  )
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) openLoginWindow()

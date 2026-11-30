@@ -76,7 +76,10 @@ accounts/           多账号 (design doc §15): manager.ts owns one TDLib clien
                     "which session directory" rule (account 1 keeps `default`, the
                     test DCs keep `test`, `WEGRAM_TDLIB_DIR` redirects account 1);
                     ids.ts is the migrated first account. The shell shows one
-                    account (the active one) — the switcher is the next batch.
+                    account at a time: `accounts:switch` / `add` / `logout` call
+                    `onActiveChanged`, which rebinds the whole IPC table
+                    (`unregisterIpc` + `registerIpc`) to the new client — never add a
+                    per-channel account id to make switching "cheap".
 telegram/           adapter.ts (re-export of the seam) / tdlib/ (real adapter) /
                     updates.ts / events.ts / comment-access.ts (the comment permission rule)
                     The seam and the fake adapter are workspace packages:
@@ -278,6 +281,13 @@ change belongs in the adapter.
   (phone/code/password/sign-up/QR/restart) so `index.ts` stays under its size budget;
   `waitRegistration` → `auth:signup` is how a brand-new number finishes. Signing in
   needs an account created by an official app first (see the root `CLAUDE.md`).
+- **Switching accounts rebinds the handlers; it never reconnects.** Every row's client
+  is started at boot (and `accounts:add` starts its own), so a switch is a pointer move:
+  `activate` persists `is_active`, `onActiveChanged` swaps `adapter`, reinstalls the
+  handler table, republishes `evt:auth`/`evt:connection`/`evt:accounts` and lets
+  `syncWindowsToAuth` decide the windows (a target that is not signed in opens its login
+  window). 退出当前账号 activates the fallback *before* `logOut`, or the `closed` event
+  would replace the window that already shows the other account.
 - **多账号: only the active account may repaint the shell.** Every account's client is
   started (a background account keeps receiving messages), and `accounts/manager.ts`
   records each one's auth/boot/connection snapshot, but `index.ts` drops a non-active

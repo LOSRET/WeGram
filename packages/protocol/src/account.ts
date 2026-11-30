@@ -81,9 +81,14 @@ export const accountInvokeSchemas = {
   },
   /** Opens the login window for a fresh account; answers the row that was created. */
   'accounts:add': { request: noPayload, response: z.object({ id: z.number().int().positive() }) },
+  /**
+   * 退出该账号 answers like a switch when another account takes over: the shell
+   * has to repaint its header and its list for that one. With no other account
+   * left the authorization snapshot is idle/closed and the shell goes away.
+   */
   'accounts:logout': {
     request: z.object({ id: z.number().int().positive() }),
-    response: accountListSchema,
+    response: accountSwitchResultSchema,
   },
   'accounts:remove': {
     request: z.object({ id: z.number().int().positive() }),

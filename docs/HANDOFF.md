@@ -1789,9 +1789,14 @@ sign to merge them.
    `accounts:list/switch/add/logout/remove`, `accountId` on every account-scoped event
    (one `seq` counter for the process), `ui.db` keyed by account (a v1 store migrates to
    account 1 / `tdlib/default`), and `main/accounts/` starting one TDLib client per row
-   with `WEGRAM_TDLIB_DIR` / `WEGRAM_TDLIB_TEST_DC` scoped to account 1. Still open: the
-   switcher UI, a per-account login window, unread/notifications per account,
-   logout/remove, the account cap, and mock accounts (the mock serves one identity).
+   with `WEGRAM_TDLIB_DIR` / `WEGRAM_TDLIB_TEST_DC` scoped to account 1.
+   **Switcher landed 2026-11-30**: the rail menu lists the accounts (✓ = shown),
+   添加账号 creates a row + client and opens its login window, switching remounts the
+   shell (`switchSession` keeps info/theme/sendKey/messageSize), 退出当前账号 moves to
+   another account before tearing it down, and the IPC table rebinds to the new
+   client instead of carrying an account id per payload. Still open: per-account
+   unread/notifications, remove-account UI (the handler exists for background rows),
+   the account cap, and a mock identity per account (both mock rows show 本地).
 
 ### 9.3 话题(论坛群): protocol + adapter landed, UI pending
 
