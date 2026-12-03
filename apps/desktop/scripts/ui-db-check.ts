@@ -39,6 +39,10 @@ try {
   db.setSetting('theme', 'dark')
   check('setting roundtrip', db.getSetting('theme'), 'dark')
 
+  check('no composer height yet', db.getComposerHeight(), null)
+  db.setComposerHeight(168)
+  check('composer height roundtrip', db.getComposerHeight(), 168)
+
   db.saveScrollAnchor(1, 42, 12345, 12)
   check('scroll anchor', db.getScrollAnchor(1, 42), { messageId: 12345, offset: 12 })
 
@@ -67,6 +71,7 @@ try {
   const reopened = new UiDatabase(file)
   reopened.open()
   check('setting after reopen', reopened.getSetting('theme'), 'dark')
+  check('composer height after reopen', reopened.getComposerHeight(), 168)
   check('anchor after reopen', reopened.getScrollAnchor(1, 42), { messageId: 12345, offset: 12 })
   check('comment anchor after reopen', reopened.getCommentAnchor(1, 42, 900), {
     messageId: 4711,

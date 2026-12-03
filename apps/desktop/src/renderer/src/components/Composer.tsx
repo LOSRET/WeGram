@@ -17,12 +17,14 @@ import { parseInlineQuery } from '../lib/inlineQuery'
 import { useInlineQuery } from '../lib/useInlineQuery'
 import { TypingPing } from '../lib/typingPing'
 import { useBotCommands } from '../lib/useBotCommands'
+import { useComposerHeight } from '../lib/useComposerHeight'
 import { useComposerInput } from '../lib/useComposerInput'
 import type { RecordedVoice } from '../lib/voice/recorder'
 import { errorMessage, invoke } from '../lib/ipc'
 import { messagePreview } from '../lib/format'
 import { useAppStore } from '../store/useAppStore'
 import { ComposerCard } from './composer/ComposerCard'
+import { ComposerResizeHandle } from './composer/ComposerResizeHandle'
 import { InlineResults } from './InlineResults'
 import { ReplyKeyboard } from './ReplyKeyboard'
 
@@ -110,6 +112,8 @@ export function Composer({
   /** A Mini App launch in flight disables its own button, never the whole box. */
   const [miniAppBusy, setMiniAppBusy] = useState(false)
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
+  /** 输入卡片高度 (design doc §9.2): the top-edge drag the client has. */
+  const composerSize = useComposerHeight()
   /**
    * 机器人命令: "/" at the start of the box opens the bot's command list
    * (design doc §8.3). The list is derived from the box, never stored, so it
@@ -690,6 +694,8 @@ export function Composer({
         miniApp={botMenu}
         onOpenMiniApp={() => void openMiniApp()}
         miniAppBusy={miniAppBusy}
+        inputHeight={composerSize.height}
+        resizeHandle={<ComposerResizeHandle control={composerSize} />}
         {...(onCollapse ? { onCollapse } : {})}
       />
 

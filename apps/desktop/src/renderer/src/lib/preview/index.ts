@@ -691,6 +691,8 @@ async function handle(channel: InvokeChannel, payload: unknown): Promise<unknown
     case 'ui:saveRecentEmoji':
     case 'ui:getViewerVolume':
     case 'ui:setViewerVolume':
+    case 'ui:getComposerHeight':
+    case 'ui:setComposerHeight':
       return handlePreviewUi(channel, store)
     case 'settings:get':
       return settings

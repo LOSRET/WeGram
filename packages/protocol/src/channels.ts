@@ -196,6 +196,13 @@ export const invokeChannels = [
    */
   'ui:getViewerVolume',
   'ui:setViewerVolume',
+  /**
+   * 输入卡片高度 (design doc §9.2): the textarea's height after the reader dragged
+   * the card's top edge. One value for the whole app; absent is the stylesheet's
+   * default, so an install that never dragged keeps the measured 84 px card.
+   */
+  'ui:getComposerHeight',
+  'ui:setComposerHeight',
   'settings:get',
   'settings:set',
   /** Opens (or focuses) the standalone settings window (design doc §9.11). */
@@ -597,6 +604,19 @@ export const invokeSchemas = {
   'ui:getViewerVolume': { request: noPayload, response: z.number().min(0).max(1).nullable() },
   'ui:setViewerVolume': {
     request: z.object({ volume: z.number().min(0).max(1) }),
+    response: noPayload,
+  },
+  /**
+   * The renderer clamps against the window it is in (the cap depends on the
+   * viewport), so the protocol only guards against junk: a positive whole number
+   * of pixels a stylesheet could actually paint.
+   */
+  'ui:getComposerHeight': {
+    request: noPayload,
+    response: z.number().int().positive().max(2000).nullable(),
+  },
+  'ui:setComposerHeight': {
+    request: z.object({ height: z.number().int().positive().max(2000) }),
     response: noPayload,
   },
   'settings:get': { request: noPayload, response: appSettingsSchema },

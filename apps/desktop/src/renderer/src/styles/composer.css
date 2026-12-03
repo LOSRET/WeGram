@@ -288,6 +288,8 @@
 }
 
 .wx-composer__card {
+  /* The resize grip straddles the top border (see .wx-composer__resize). */
+  position: relative;
   display: flex;
   flex-direction: column;
   border: 1px solid var(--wx-line);
@@ -295,9 +297,40 @@
   background: var(--wx-card);
 }
 
+/* ---------- 输入卡片高度 (design doc §9.2) ----------
+   WeChat 4.x lets the reader drag the card's top edge: the textarea grows
+   upward and the transcript gives way, while the tool row stays glued to the
+   card's bottom. The strip sits over the border the card already draws, so the
+   card's measured 1 px edge does not grow a second control. */
+
+.wx-composer__resize {
+  position: absolute;
+  z-index: 3;
+  top: -4px;
+  right: 0;
+  left: 0;
+  height: 8px;
+  cursor: row-resize;
+  touch-action: none;
+}
+
+/* Keyboard users still need to see where the grip is; a mouse reader gets the
+   cursor and the tooltip instead of a painted line. */
+.wx-composer__resize:focus-visible {
+  outline: 1px solid var(--wx-line-strong);
+  outline-offset: -1px;
+}
+
+/* A drag owns the pointer outside the handle too: without this the cursor turns
+   back into a text caret over the transcript halfway through the gesture. */
+.wx-composer-resizing,
+.wx-composer-resizing * {
+  cursor: row-resize !important;
+  user-select: none !important;
+}
+
 .wx-composer__input {
   min-height: 84px;
-  max-height: 180px;
   padding: 10px 12px 0;
   resize: none;
   border: none;

@@ -42,6 +42,9 @@ const logger = createLogger('ui-db')
 /** `app_settings` key of the 图片和视频 window's level (design doc §9.5). */
 const VIEWER_VOLUME_KEY = 'viewer_volume'
 
+/** `app_settings` key of the input card's drag-resized height (design doc §9.2). */
+const COMPOSER_HEIGHT_KEY = 'composerHeight'
+
 /** SQLite's primary result code; extended codes (`8 + n * 256`) keep the low byte. */
 const SQLITE_READONLY = 8
 
@@ -543,6 +546,25 @@ export class UiDatabase {
   setViewerVolume(volume: number): void {
     if (!Number.isFinite(volume)) return
     this.setSetting(VIEWER_VOLUME_KEY, String(Math.min(1, Math.max(0, volume))))
+  }
+
+  /**
+   * 输入卡片高度 (design doc §9.2): the textarea height the reader dragged the
+   * card's top edge to. `null` means "never dragged" — the stylesheet's measured
+   * default applies. The renderer owns the window-dependent cap (it knows the
+   * viewport), so a tall-window value stays stored and is re-clamped on a short
+   * window instead of being overwritten.
+   */
+  getComposerHeight(): number | null {
+    const stored = this.getSetting(COMPOSER_HEIGHT_KEY)
+    if (stored === null || stored.trim().length === 0) return null
+    const height = Number(stored)
+    return Number.isFinite(height) && height > 0 ? Math.round(height) : null
+  }
+
+  setComposerHeight(height: number): void {
+    if (!Number.isFinite(height) || height <= 0) return
+    this.setSetting(COMPOSER_HEIGHT_KEY, String(Math.round(height)))
   }
 
   /**
