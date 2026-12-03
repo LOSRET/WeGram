@@ -19,6 +19,8 @@ interface PreviewUiStore {
   recentEmoji: string[]
   /** The 图片和视频 window's 音量; `null` is "never dragged", which plays at full. */
   viewerVolume: number | null
+  /** 输入卡片高度; `null` is "never dragged", which keeps the 84 px default. */
+  composerHeight: number | null
 }
 
 export const previewUiStore: PreviewUiStore = {
@@ -27,6 +29,7 @@ export const previewUiStore: PreviewUiStore = {
   commentAnchors: {},
   recentEmoji: [],
   viewerVolume: null,
+  composerHeight: null,
 }
 
 type PreviewUiPayload = Record<string, unknown>
@@ -70,6 +73,13 @@ export function handlePreviewUi(channel: InvokeChannel, payload: PreviewUiPayloa
     case 'ui:setViewerVolume': {
       const level = Number(payload['volume'])
       store.viewerVolume = Number.isFinite(level) ? Math.min(1, Math.max(0, level)) : null
+      return undefined
+    }
+    case 'ui:getComposerHeight':
+      return store.composerHeight
+    case 'ui:setComposerHeight': {
+      const value = Number(payload['height'])
+      store.composerHeight = Number.isFinite(value) && value > 0 ? Math.round(value) : null
       return undefined
     }
     case 'ui:getRecentEmoji':

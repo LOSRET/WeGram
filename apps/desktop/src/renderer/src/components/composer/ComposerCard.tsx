@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
   type MouseEvent,
+  type ReactNode,
   type RefObject,
 } from 'react'
 
@@ -64,6 +65,18 @@ export interface ComposerCardProps {
   onCollapse?: () => void
   /** The box lost focus: a chat cancels its 对方正在输入 ping here. */
   onBlur?: () => void
+  /**
+   * The textarea's height after the reader dragged the card's top edge (design
+   * doc §9.2). Absent keeps the stylesheet's measured 84 px box — the comment
+   * composer shares this card without the gesture.
+   */
+  inputHeight?: number
+  /**
+   * A caller's drag grip laid over the card's top border. It is a slot rather than
+   * a prop of this component because only the chat composer resizes, and the
+   * gesture (pointer capture, persistence) belongs to its caller.
+   */
+  resizeHandle?: ReactNode
 }
 
 /**
@@ -97,6 +110,8 @@ export function ComposerCard({
   miniAppBusy = false,
   onCollapse,
   onBlur,
+  inputHeight,
+  resizeHandle,
 }: ComposerCardProps) {
   const [pickerOpen, setPickerOpen] = useState(false)
   const voice = useVoiceRecording({
@@ -159,11 +174,13 @@ export function ComposerCard({
   return (
     <>
       <div className="wx-composer__card">
+        {resizeHandle}
         <textarea
           ref={textareaRef}
           className="wx-composer__input"
           placeholder={placeholder}
           title="Enter 发送 · Shift+Enter 换行"
+          style={inputHeight === undefined ? undefined : { height: inputHeight }}
           value={value}
           onChange={(event) => onChange(event.target.value)}
           onBlur={onBlur}

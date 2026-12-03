@@ -632,6 +632,10 @@ export function createHandlers({
     'ui:setViewerVolume': (payload) => {
       uiDb.setViewerVolume(payload.volume)
     },
+    'ui:getComposerHeight': () => uiDb.getComposerHeight(),
+    'ui:setComposerHeight': (payload) => {
+      uiDb.setComposerHeight(payload.height)
+    },
 
     'settings:get': () => ({
       theme: storedTheme(uiDb),

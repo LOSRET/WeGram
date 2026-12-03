@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest'
 
 import { ARCHIVE_PAGE_ANIM_MS } from '../src/renderer/src/lib/archivePage'
 import { INFO_PANEL_ANIM_MS } from '../src/renderer/src/lib/chatInfo'
+import { COMPOSER_INPUT_DEFAULT, COMPOSER_INPUT_MIN } from '../src/renderer/src/lib/composerSize'
 import { COMMENT_PANEL_ANIM_MS } from '../src/renderer/src/lib/comments'
 import {
   CHAT_ROW_H,
@@ -106,6 +107,21 @@ describe('style contract', () => {
     const gap = /gap:\s*(\d+)px/.exec(block)
     if (!gap) throw new Error('the row gap is missing from message-rows.css')
     expect(Number(gap[1])).toBe(MSG_ROW_GAP)
+  })
+
+  /**
+   * 输入卡片高度 (design doc §9.2): the gesture starts from the card the stylesheet
+   * already draws, so the default the hook paints and the CSS floor are one number.
+   * `.wx-composer__input` must not cap itself either — the drag's ceiling is the
+   * viewport, computed in `composerSize.ts`.
+   */
+  it('keeps the composer input floor equal to the card stylesheet', () => {
+    expect(COMPOSER_INPUT_DEFAULT).toBe(COMPOSER_INPUT_MIN)
+    expect(pxAfter(read('composer.css'), 'min-height')).toBe(COMPOSER_INPUT_MIN)
+    const start = read('composer.css').indexOf('.wx-composer__input {')
+    if (start < 0) throw new Error('.wx-composer__input is missing from composer.css')
+    const block = read('composer.css').slice(start, read('composer.css').indexOf('}', start))
+    expect(block).not.toContain('max-height')
   })
 
   it('keeps the panel slide equal to COMMENT_PANEL_ANIM_MS', () => {

@@ -84,6 +84,10 @@ components/composer/       ComposerCard: the ONE bordered input card (§8.4 + §
                          the 表情/收藏/文件/截图/语音 tool row, 发送, the attach menu and the
                          ExpressionPicker. Both composers render it; a caller only says where
                          a send goes, so the comment box is not a cut-down copy of a chat's.
+                         The chat composer also passes a top-edge `ComposerResizeHandle`
+                         (design doc §9.2): dragging the card's border grows/shrinks the
+                         textarea, and the value is the app-wide `composerHeight` in
+                         `ui.db`. The comment box shares the card but not the gesture.
                          useVoiceRecording / VoiceControls: 语音消息's click-to-record state
                          machine and the in-card bar: cancel ×, a dotted pill and the
                          send circle whose hover reveal expands it into green 发送; 发语音
@@ -250,6 +254,10 @@ lib/selectKey.ts      (pure, unit-tested) the settings dropdown's Arrow/Home/End
 lib/mediaBox.ts       (pure, unit-tested) the reserved media box + percent text
 lib/unreadBoundary.ts (type only) the snapshot a chat opens with; `UnreadMarker` is an alias
 lib/listMetrics.ts    (pure, unit-tested via scripts/style-contract) the virtualised row height
+lib/composerSize.ts   (pure, unit-tested) the input card's draggable height: 84 px floor,
+                      viewport-dependent cap and the drag/key arithmetic
+lib/useComposerHeight.ts  that height's state (ui.db `composerHeight`), pointer capture,
+                      keyboard steps and the one write on release
 lib/composerInput.ts  (pure, unit-tested) Enter / Shift+Enter / IME rule
 lib/typingPing.ts     (pure, unit-tested) 对方正在输入 throttle: one ping, 3.5 s refresh,
                       cancel on empty/send/blur

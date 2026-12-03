@@ -448,7 +448,7 @@ placeholder all sample `#7B7B80`).
 | message avatar | 38 px, radius 6; 8 px gap to the bubble; row padding-bottom 14 px |
 | transcript inset | 22 px on **both** sides (client 21–25, symmetric); the 跳转到最新消息 pill shares it |
 | bubble | `padding: 8px 12px`, radius 6, 14 px/1.45, max-width `min(560px, 66%)` |
-| composer card | radius 8, 1 px `#ececec`, margins 6/9 px, input min-height 84, toolbar 42 |
+| composer card | radius 8, 1 px `#ececec`, margins 6/9 px, input min-height 84 (**top edge is a drag grip**: 84 → 480 px, capped by the window, stored as `composerHeight` in `ui.db`), toolbar 42 |
 | channel bar (服务号 card) | 54 px tall, radius 8, 1 px border, same 6/9 px margins; each item is a full-height equal-width segment (whole segment is the hit target, highlight fills edge to edge); keyboard glyph 20 px in a 46 px right strip |
 | send button | 72×30, radius 4; disabled `#ececec` on tertiary text, enabled brand green |
 | day separator | 12 px centred, no pill; message meta 11 px, hover-only |
