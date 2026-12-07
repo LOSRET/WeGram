@@ -9,7 +9,6 @@ import { useEnterOnOpen } from '../../lib/useSlidingPanel'
 import { useAppStore } from '../../store/useAppStore'
 import { Avatar } from '../Avatar'
 import { ConfirmDialog } from '../ConfirmDialog'
-import { ProfileCard } from '../ProfileCard'
 import { PlusIcon, QrGlyphIcon } from '../Icon'
 import { OverlayScrollbar } from '../OverlayScrollbar'
 import { SearchField } from '../SearchField'
@@ -30,6 +29,12 @@ interface ChatInfoPanelProps {
   onToggleMuted: () => void
   onTogglePinned: () => void
   onRequestClear: () => void
+  /**
+   * 资料卡 (§9.9): a face in the participant grid opens that person's card — the
+   * peer's from a private chat, a member's from a group (or from a channel this
+   * account administers). The pane owns the sheet, so the panel only names the id.
+   */
+  onOpenProfile: (userId: number) => void
   onClose: () => void
   /** A hit (a search result or 群公告): locate that row in the transcript. */
   onLocate: (messageId: number) => void
@@ -63,6 +68,7 @@ export function ChatInfoPanel({
   onToggleMuted,
   onTogglePinned,
   onRequestClear,
+  onOpenProfile,
   onClose,
   onLocate,
 }: ChatInfoPanelProps) {
@@ -83,8 +89,6 @@ export function ChatInfoPanel({
   /** 添加成员: the @username sheet the + tile opens (§8.3). */
   const [adding, setAdding] = useState(false)
   const [leaving, setLeaving] = useState(false)
-  /** 资料卡: a private chat's own face opens the peer's card (the header does too). */
-  const [profileOpen, setProfileOpen] = useState(false)
   const userAvatars = useAppStore((state) => state.userAvatars)
   /**
    * 以话题方式查看: a forum the reader switched to a flat transcript with
@@ -284,14 +288,20 @@ export function ChatInfoPanel({
                       </span>
                     </>
                   )
-                  // A private chat has exactly one face — the peer's — and WeChat
-                  // opens their 资料卡 from it, the same card the header's title does.
-                  return chat.kind === 'private' ? (
+                  // 资料卡 (§9.9): a private chat has exactly one face — the peer's —
+                  // and WeChat opens their card from it, the same sheet the header's
+                  // title opens. A member grid is people as well, so each of its faces
+                  // opens its own card. A group with no members yet falls back to the
+                  // conversation's own face, which has nobody behind it and stays plain.
+                  const cardUserId =
+                    tile.userId ?? (chat.kind === 'private' ? chat.userId : undefined)
+                  return cardUserId !== undefined ? (
                     <button
                       key={tile.id}
                       type="button"
                       className="wx-info__person wx-info__person--face"
-                      onClick={() => setProfileOpen(true)}
+                      title="查看资料"
+                      onClick={() => onOpenProfile(cardUserId)}
                     >
                       {face}
                     </button>
@@ -420,22 +430,6 @@ export function ChatInfoPanel({
       {invite
         ? createPortal(
             <InviteDialog chatId={chat.id} title={invite.title} onClose={() => setInvite(null)} />,
-            document.body,
-          )
-        : null}
-
-      {/*
-        资料卡 opens in a portal for the same reason the sheets below do: .wx-info
-        carries the slide transform, and a fixed overlay inside it would be sized
-        to the panel and clipped by its overflow.
-      */}
-      {profileOpen && chat.userId !== undefined
-        ? createPortal(
-            <ProfileCard
-              userId={chat.userId}
-              chatId={chat.id}
-              onClose={() => setProfileOpen(false)}
-            />,
             document.body,
           )
         : null}

@@ -166,8 +166,10 @@ components/StickerCanvasLayer.tsx  the shared ThorVG canvas over a TGS sticker g
                         (one WebGL scene, one render per frame, 30 fps); the grid
                         keeps the cells for hover/click and hides their thumbnails
                         once their animation is drawn
-components/ProfileCard.tsx  资料卡: the person sheet a private chat's title and the
-                        通讯录 card's 更多资料 open (简介 / 备注 only once the person is a
+components/ProfileCard.tsx  资料卡: the person sheet a private chat's title, a message
+                        avatar and a 聊天信息 member face open (the pane owns the sheet,
+                        so one card serves all three) — and the 通讯录 card's 更多资料
+                        (简介 / 备注 only once the person is a
                         contact — TDLib answers "User isn't a contact" / 共同群聊 fetched on
                         demand / 添加或删除联系人 / 加入黑名单 / 举报 for a bot only —
                         `canBeReported` is TDLib's `chat.can_be_reported`, all through
@@ -264,6 +266,9 @@ lib/typingPing.ts     (pure, unit-tested) 对方正在输入 throttle: one ping,
 lib/presence.ts       (pure, unit-tested) 在线 / 最后上线 copy for the peer-status DTO
 lib/editTarget.ts     (pure, unit-tested) which edit path a row has: 编辑 (text) or
                       编辑说明 (a media caption), and the menu's word for each
+lib/profileTarget.ts  (pure, unit-tested) 资料卡's transcript entry: whose avatar opens a
+                      card — a person's (private peer, group member) but never our own,
+                      a chat-sent post's or a hidden sender's
 lib/attachKind.ts     (pure, unit-tested) what a picked path becomes: 图片与视频 routes
                       .mp4/.mov/.webm/... to a video message, everything else to a photo,
                       and 发送文件 always to a document

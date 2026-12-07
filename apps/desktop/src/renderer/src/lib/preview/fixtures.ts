@@ -7,6 +7,7 @@ import {
   memberByUsername,
   seedByChatId,
   seedByUserId,
+  senderById,
 } from '@wegram/mock-fixtures'
 import { sortChatList } from '@wegram/mock-session'
 import type { FakeCommentFlags } from '@wegram/mock-session'
@@ -210,7 +211,13 @@ export function previewBotCommands(chatId: number): {
  */
 export function previewPersonFor(userId: number): PreviewPerson | null {
   const seed = seedByUserId(seeds, userId)
-  if (!seed) return null
+  if (!seed) {
+    // A group member has no private chat to read: the dataset knows them by the
+    // sender line of their messages, exactly like the mock adapter (senderById).
+    // Nobody's address-book contact, so the card offers 添加为联系人.
+    const sender = senderById(seeds, userId)
+    return sender ? { ...sender, isContact: false } : null
+  }
   const { chat, contact, bot } = seed
   return {
     userId,

@@ -105,8 +105,16 @@ export function ChatPane() {
   const [muteBusy, setMuteBusy] = useState(false)
   /** The same guard for 置顶聊天. */
   const [pinBusy, setPinBusy] = useState(false)
-  /** 资料卡: the person this private chat is with, or null while it is closed. */
+  /** 资料卡: the person whose card is open, or null while it is closed. */
   const [profileUserId, setProfileUserId] = useState<number | null>(null)
+  /**
+   * 资料卡 (§9.9) is one sheet for every way in — a private chat's title, a message
+   * avatar, a 聊天信息 member face — so the opener is one stable callback: a fresh
+   * arrow per row would defeat `MessageRow`'s `memo`.
+   */
+  const openProfile = useCallback((userId: number): void => {
+    setProfileUserId(userId)
+  }, [])
   /** 贴纸包: the set a clicked sticker message belongs to (design doc §8.5). */
   const [stickerSetId, setStickerSetId] = useState<string | null>(null)
   /** 机器人首次会话: one 开始 press at a time, like the composer's send. */
@@ -476,6 +484,13 @@ export function ChatPane() {
   if (!chat || !activeChatId) return <NoChatPlaceholder />
 
   /**
+   * The person a private chat is with: the one its header title describes. A group
+   * has no single person, so its title stays plain and only its members' avatars
+   * open a card.
+   */
+  const profileTargetUserId = chat.kind === 'private' ? (chat.userId ?? null) : null
+
+  /**
    * 话题 (design doc §9.12): the transcript reads the same marker pair a flat chat
    * does, but inside a topic the pair belongs to the topic row — TDLib's chat-level
    * markers describe the General topic, so reading a topic never moved them and the
@@ -507,8 +522,8 @@ export function ChatPane() {
         peerStatus={peerStatus}
         infoOpen={infoOpen}
         onToggleInfo={toggleInfo}
-        {...(chat.kind === 'private' && chat.userId !== undefined
-          ? { onOpenProfile: () => setProfileUserId(chat.userId ?? null) }
+        {...(profileTargetUserId !== null
+          ? { onOpenProfile: () => openProfile(profileTargetUserId) }
           : {})}
       />
 
@@ -601,6 +616,7 @@ export function ChatPane() {
           onOpenComments={openComments}
           onOpenInstantView={openInstantView}
           onOpenStickerSet={setStickerSetId}
+          onOpenProfile={openProfile}
           /**
            * A `/command` in the transcript runs it: the same send path a typed
            * message takes, so an anchored window returns to the newest page first.
@@ -706,6 +722,7 @@ export function ChatPane() {
           onTogglePinned={() => {
             void togglePinned()
           }}
+          onOpenProfile={openProfile}
           onRequestClear={() => setClearConfirm(true)}
           onClose={closeInfo}
           onLocate={(messageId) => {

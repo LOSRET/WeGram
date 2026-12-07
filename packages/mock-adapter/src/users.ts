@@ -1,4 +1,4 @@
-import { commonGroupIds, seedByUserId } from '@wegram/mock-fixtures'
+import { commonGroupIds, seedByUserId, senderById } from '@wegram/mock-fixtures'
 import { composeProfile, pageCommonChats, reportAnswer } from '@wegram/mock-session'
 import type { ProfileOverrides, ProfileSource } from '@wegram/mock-session'
 import { AppError } from '@wegram/protocol'
@@ -19,24 +19,40 @@ import type { Fixture } from './constants'
 export function createMockUsers(fixtures: Map<number, Fixture>) {
   const overrides = new Map<number, ProfileOverrides>()
 
-  const findFixture = (userId: number): Fixture => {
-    const seed = seedByUserId(fixtures, userId)
-    if (!seed) throw new AppError('invalid_payload', `Mock 账号里没有用户 ${userId}`)
-    return seed
-  }
-
   /** 共同群聊: the fixture's group chats this person shares with the account. */
   const commonChatsOf = (userId: number): ChatSummary[] => {
-    const person = findFixture(userId)
-    return commonGroupIds(fixtures, person.chat.userId ?? 0).flatMap((id) => {
+    const person = seedByUserId(fixtures, userId)
+    return commonGroupIds(fixtures, person?.chat.userId ?? 0).flatMap((id) => {
       const shared = fixtures.get(id)
       return shared ? [{ ...shared.chat }] : []
     })
   }
 
-  /** What the seed says about the person, before this session changed anything. */
+  /**
+   * What the dataset says about the person, before this session changed anything.
+   *
+   * Two kinds of people reach a card: the address book's own row (a private chat's
+   * seed) and a group member who has no chat of their own. TDLib describes both —
+   * `getUser` answers for anyone the account has seen — so the fixture does too,
+   * taking the member's identity from the sender line of their messages
+   * (`senderById`). A member is nobody's contact and shares no chat with this
+   * account until the fixture says otherwise.
+   */
   const sourceOf = (userId: number): ProfileSource => {
-    const { chat, contact, bot } = findFixture(userId)
+    const seed = seedByUserId(fixtures, userId)
+    if (!seed) {
+      const sender = senderById(fixtures, userId)
+      if (!sender) throw new AppError('invalid_payload', `Mock 账号里没有用户 ${userId}`)
+      return {
+        userId,
+        title: sender.title,
+        ...(sender.avatarUrl ? { avatarUrl: sender.avatarUrl } : {}),
+        // Nobody's contact: the card offers 添加为联系人.
+        isContact: false,
+        commonChats: 0,
+      }
+    }
+    const { chat, contact, bot } = seed
     return {
       userId,
       title: chat.title,
@@ -68,14 +84,14 @@ export function createMockUsers(fixtures: Map<number, Fixture>) {
 
   /** An empty note clears it, which is how TDLib reads an empty `formattedText`. */
   const setNote = async (input: { userId: number; note: string }): Promise<UserProfile> => {
-    findFixture(input.userId)
+    sourceOf(input.userId)
     const current = overrides.get(input.userId) ?? {}
     overrides.set(input.userId, { ...current, note: input.note.trim() })
     return read(input.userId)
   }
 
   const setBlocked = async (input: { userId: number; blocked: boolean }): Promise<UserProfile> => {
-    findFixture(input.userId)
+    sourceOf(input.userId)
     const current = overrides.get(input.userId) ?? {}
     overrides.set(input.userId, { ...current, blocked: input.blocked })
     return read(input.userId)
@@ -91,7 +107,7 @@ export function createMockUsers(fixtures: Map<number, Fixture>) {
     optionId?: string
     text?: string
   }): Promise<ChatReport> => {
-    findFixture(input.userId)
+    sourceOf(input.userId)
     return reportAnswer({ title: '举报这个用户', ...input })
   }
 
@@ -107,7 +123,7 @@ export function createMockUsers(fixtures: Map<number, Fixture>) {
   }): Promise<ChatReport> => reportAnswer({ title: '举报这条消息', ...input })
 
   const setContact = async (input: { userId: number; contact: boolean }): Promise<UserProfile> => {
-    findFixture(input.userId)
+    sourceOf(input.userId)
     const current = overrides.get(input.userId) ?? {}
     overrides.set(input.userId, { ...current, contact: input.contact })
     return read(input.userId)

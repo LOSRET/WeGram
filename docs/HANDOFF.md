@@ -2379,3 +2379,20 @@ claim is. Nothing here replaces §1 (state) or §9 (gaps).
   「journal_mode 是 delete 且关闭后只剩 ui.db」,并保留只读文件恢复测试
   (`pnpm test` 141 files / 1082 tests)。
 
+**2026-12-07 — 资料卡:头像也能点开**
+- 聊天流里的头像现在是入口:点开即那张人的卡(私聊是对方,群里是那位成员)。判定抽成纯函数
+  `lib/profileTarget.ts`(`avatarProfileUserId(message, chat)`):自己发的行不弹(没有「我的资料」页,
+  自己的卡还会给出「备注 / 添加为联系人」这类错按钮),由聊天本身发出的行也不弹(频道帖子、匿名
+  管理员:画的是频道的头像),隐藏/已注销(id 0)跳过;私聊取 `chat.userId`,因为 TDLib 的
+  `sender_id` 就是对方。头像外层是 `button.wx-avatar-btn`,不带自己的尺寸,38px 头像与相册的
+  「行宽 − 头像 − 间距」算法都不变;`MessageRow` 的 `memo` 比较也补了这个 prop。
+- 聊天信息的成员格:每一格脸都开那个人的卡(之前只有私聊那一张),面板不再自己画一张卡——
+  `ChatPane` 统一持有 `profileUserId`,三处入口共用一张 sheet,不会叠两层弹窗。`PersonTile` 因此
+  多带一个 `userId`(群没有成员时会退回会话自身的脸,那个 id 不是人)。
+- 假账号也答得出群成员:两个 fake 原来只认得通讯录里的人(私聊 seed 的 `chat.userId`),点群成员
+  头像会 404。`@wegram/mock-fixtures` 新增 `senderById`(跳过私聊 seed、跳过自己发的行)给
+  `users:profile` 一个来源;`ProfileSource.isContact`(默认 true)让这类人画「添加为联系人」而不是
+  「删除联系人」。顺带把 fixture 里群消息的发送者名从「对方」改成真实成员名(成员2 / 林一 /
+  成员甲)——`text()` 多了可选的名字参数,成员格与卡因此同名。
+- 验证:preview 里点过私聊头像(Ada Lovelace 的卡)、群成员头像与成员格(成员2 / 林一,
+  添加为联系人)、自己的头像(不弹);`pnpm verify` 全绿。

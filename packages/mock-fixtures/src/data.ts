@@ -32,17 +32,24 @@ export function buildFixtureSeeds(options: FixtureOptions): Map<number, FixtureS
   const { selfId, mediaOf, now } = options
   const at = (minutesAgo: number): number => now() - minutesAgo * 60
 
+  /**
+   * One text row. A private chat names nobody (its rows are the peer's, and the
+   * header carries the name), so the default sender line is 「对方」; a group's
+   * rows pass the member's name, because the transcript prints it and the 资料卡
+   * behind their avatar reads it (`senderById`).
+   */
   const text = (
     chatId: number,
     id: number,
     minutesAgo: number,
     body: string,
     outgoing: boolean,
+    memberName = '对方',
   ): Message => ({
     id,
     chatId,
     senderId: outgoing ? selfId : chatId * 10 + 7,
-    senderName: outgoing ? '我' : '对方',
+    senderName: outgoing ? '我' : memberName,
     outgoing,
     date: at(minutesAgo),
     kind: 'text',
@@ -198,13 +205,13 @@ export function buildFixtureSeeds(options: FixtureOptions): Map<number, FixtureS
       lastReadOutboxMessageId: 202,
     },
     messages: [
-      text(2, 201, 120, 'TDLib 的登录链路已经通了', false),
+      text(2, 201, 120, 'TDLib 的登录链路已经通了', false, '成员2'),
       text(2, 202, 118, '那 UI 可以对着 mock 并行做', true),
-      text(2, 203, 30, '贴纸三种格式记得一起做，别留到二期', false),
+      text(2, 203, 30, '贴纸三种格式记得一起做，别留到二期', false, '成员2'),
       {
         // A Telegram Premium custom emoji (§8.5): the text keeps the glyph, the
         // entity points at the ✨ TGS art both fakes serve.
-        ...text(2, 204, 9, '虚拟列表的滚动锚定我这边先接 ✨', false),
+        ...text(2, 204, 9, '虚拟列表的滚动锚定我这边先接 ✨', false, '成员2'),
         entities: [{ type: 'customEmoji', offset: 15, length: 1, customEmojiId: '7003' }],
       },
       {
@@ -264,7 +271,7 @@ export function buildFixtureSeeds(options: FixtureOptions): Map<number, FixtureS
       // One emoji with an animated version: Telegram draws the animated sticker
       // without a bubble, and a tap replays it with its click sound (§8.5).
       {
-        ...text(2, 208, 0, '✨', false),
+        ...text(2, 208, 0, '✨', false, '成员2'),
         kind: 'emoji',
         media: mediaOf(7003, { stickerFormat: 'tgs', stickerEmoji: '✨', soundFileId: 7004 }),
       },
@@ -341,7 +348,7 @@ export function buildFixtureSeeds(options: FixtureOptions): Map<number, FixtureS
       // 表情回应 on a received row: the chips and the chosen tint must draw
       // without a server (WeChat has no reactions; the group does).
       {
-        ...text(4, 401, 180, '会议纪要已经放到共享盘', false),
+        ...text(4, 401, 180, '会议纪要已经放到共享盘', false, '林一'),
         reactions: [
           { emoji: '👍', count: 3 },
           { emoji: '🎉', count: 1, chosen: true },
@@ -380,7 +387,7 @@ export function buildFixtureSeeds(options: FixtureOptions): Map<number, FixtureS
       // literal @username main resolves with `searchPublicChat`, and
       // `mentionName` already carries the user id.
       {
-        ...text(4, 402, 0, '@ada_lovelace 和 陈晨 都看下这份纪要', false),
+        ...text(4, 402, 0, '@ada_lovelace 和 陈晨 都看下这份纪要', false, '林一'),
         entities: [
           { type: 'mention', offset: 0, length: 13 },
           { type: 'mentionName', offset: 16, length: 2, userId: 23 },
@@ -389,7 +396,7 @@ export function buildFixtureSeeds(options: FixtureOptions): Map<number, FixtureS
       // A Telegram link: the transcript opens it inside the app (§8.3), so the
       // browser preview and the mock Electron window can click it through.
       {
-        ...text(4, 403, 0, '完整纪要在这里 https://t.me/ada_lovelace', false),
+        ...text(4, 403, 0, '完整纪要在这里 https://t.me/ada_lovelace', false, '林一'),
         entities: [{ type: 'url', offset: 8, length: 25 }],
       },
     ],
@@ -568,7 +575,9 @@ export function buildFixtureSeeds(options: FixtureOptions): Map<number, FixtureS
     body: string,
     outgoing: boolean,
   ): Message => ({
-    ...text(12, id, minutesAgo, body, outgoing),
+    // One other member speaks in this forum, like the rest of the fixture: a
+    // group's rows share the chat's synthetic incoming sender id.
+    ...text(12, id, minutesAgo, body, outgoing, '成员甲'),
     topicId,
   })
   fixtures.set(12, {

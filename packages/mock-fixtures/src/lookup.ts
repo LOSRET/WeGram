@@ -20,6 +20,35 @@ export function seedByChatId(seeds: SeedIndex, chatId: number): FixtureSeed | nu
   return seeds.get(chatId) ?? null
 }
 
+/**
+ * A person the dataset knows only from their rows: a group's member, who has no
+ * private chat of their own. TDLib answers `getUser` for anyone it has seen, and
+ * this is the fixture's stand-in — the sender line of the message they posted.
+ * Their avatar is whatever the row carried (the preview's gradient face or a
+ * `data:`/generated photo), since there is no chat to borrow one from.
+ */
+export function senderById(
+  seeds: SeedIndex,
+  userId: number,
+): { userId: number; title: string; avatarUrl?: string } | null {
+  if (userId <= 0) return null
+  for (const seed of seeds.values()) {
+    // A private chat's rows are its peer's, and that person is the chat's own
+    // `userId` — those rows carry a synthetic sender id and no member name.
+    if (seed.chat.kind === 'private') continue
+    for (const message of seed.messages) {
+      if (message.outgoing || message.senderId !== userId) continue
+      if (message.senderChatId !== undefined) continue
+      return {
+        userId,
+        title: message.senderName,
+        ...(message.senderAvatarUrl ? { avatarUrl: message.senderAvatarUrl } : {}),
+      }
+    }
+  }
+  return null
+}
+
 /** The seed behind a person id (a private chat's `chat.userId`). */
 export function seedByUserId(seeds: SeedIndex, userId: number): FixtureSeed | null {
   for (const seed of seeds.values()) {

@@ -44,6 +44,12 @@ describe('composeProfile', () => {
     expect(composeProfile(person, { blocked: true })).toMatchObject({ blocked: true })
   })
 
+  it('draws a person the address book does not hold as a stranger', () => {
+    // A group member the fixture knows only from their messages: 添加为联系人,
+    // never 删除联系人.
+    expect(composeProfile({ ...person, isContact: false })).toMatchObject({ isContact: false })
+  })
+
   it('draws a bot as a non-contact that may be reported, with no handle leaked', () => {
     const card = composeProfile(bot)
     expect(card).toMatchObject({

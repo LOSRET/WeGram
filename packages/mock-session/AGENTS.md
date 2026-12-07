@@ -36,7 +36,8 @@ Pure rules that both fakes must answer identically:
   not look like the sender wrote them.
 - `profile.ts` — `REPORT_OPTIONS` / `reportAnswer` (the phased 举报 sheet) and
   `composeProfile` / `pageCommonChats` for the 资料卡 (备注 overrides, a bot is
-  never a contact and is the only reportable person).
+  never a contact and is the only reportable person; `ProfileSource.isContact`
+  lets a person the address book does not hold — a group member — draw 添加为联系人).
 
 The package imports nothing — no zod, no Node, no Electron, no React — because the
 renderer is a sandboxed page and `@wegram/mock-session` is bundled into it. Keep it

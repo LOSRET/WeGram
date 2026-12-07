@@ -5,6 +5,7 @@ import { albumLayoutOf, resizeAlbum } from '../../lib/albumLayout'
 import { hasCommentBar, isCommentablePost } from '../../lib/comments'
 import { formatMessageTime, messagePreview } from '../../lib/format'
 import { MSG_AVATAR, MSG_ROW_GAP } from '../../lib/listMetrics'
+import { avatarProfileUserId } from '../../lib/profileTarget'
 import { stickerBox } from '../../lib/stickerBox'
 import { Avatar } from '../Avatar'
 import { CustomEmoji } from '../CustomEmoji'
@@ -84,6 +85,12 @@ export interface MessageRowProps {
   onBotCommand?: (command: string) => void
   /** 即时预览 (§8.9): a link card's ⚡ bar opens the page in the reader. */
   onOpenInstantView?: (preview: LinkPreview) => void
+  /**
+   * 资料卡 (§9.9): clicking a message avatar opens its sender's card. Optional like
+   * `onResend` — the comment panel draws rows from its own thread and has no person
+   * card to open.
+   */
+  onOpenProfile?: (userId: number) => void
 }
 
 /**
@@ -128,6 +135,7 @@ export const MessageRow = memo(
     onOpenStickerSet,
     onBotCommand,
     onOpenInstantView,
+    onOpenProfile,
   }: MessageRowProps) {
     /**
      * A premium sticker's effect plays once; a tap on the sticker replays it, so
@@ -156,6 +164,11 @@ export const MessageRow = memo(
     if (!first || !last) return null
     const interaction = first.interaction
     const channel = chat.kind === 'channel'
+    /**
+     * 资料卡 (§9.9): the person this row's avatar belongs to — absent for a
+     * chat-sent post and for our own rows, which have no card (lib/profileTarget).
+     */
+    const profileUserId = avatarProfileUserId(first, chat)
 
     if (first.kind === 'service') {
       return <div className="wx-service">{first.text || '系统消息'}</div>
@@ -271,19 +284,39 @@ export const MessageRow = memo(
         <CommentBar interaction={interaction} onOpen={() => onOpenComments(first)} />
       ) : null
 
+    /**
+     * The row's face. A person's static avatar is the same box either way; the
+     * clickable rows wrap it in the 资料卡 button, which carries no size of its own.
+     */
+    const avatar = (
+      <Avatar
+        className="wx-avatar wx-avatar--small"
+        url={avatarUrl}
+        name={first.outgoing ? self.name : first.senderName}
+        colorId={
+          first.outgoing ? (self.id ?? 1000) : first.senderChatId || first.senderId || chat.id
+        }
+      />
+    )
+
     return (
       <div
         className={`wx-message-row${first.outgoing ? ' wx-message-row--self' : ''}`}
         ref={rowRef}
       >
-        <Avatar
-          className="wx-avatar wx-avatar--small"
-          url={avatarUrl}
-          name={first.outgoing ? self.name : first.senderName}
-          colorId={
-            first.outgoing ? (self.id ?? 1000) : first.senderChatId || first.senderId || chat.id
-          }
-        />
+        {profileUserId !== null && onOpenProfile ? (
+          <button
+            type="button"
+            className="wx-avatar-btn"
+            title="查看资料"
+            aria-label={`查看 ${first.senderName} 的资料`}
+            onClick={() => onOpenProfile(profileUserId)}
+          >
+            {avatar}
+          </button>
+        ) : (
+          avatar
+        )}
 
         <div className={`wx-message-stack${first.outgoing ? ' wx-message-stack--self' : ''}`}>
           {showSender && first.senderName && first.senderName !== self.name ? (
@@ -540,5 +573,6 @@ export const MessageRow = memo(
     previous.onOpenStickerSet === next.onOpenStickerSet &&
     previous.onBotCommand === next.onBotCommand &&
     previous.onOpenInstantView === next.onOpenInstantView &&
+    previous.onOpenProfile === next.onOpenProfile &&
     sameRow(previous.messages, next.messages),
 )

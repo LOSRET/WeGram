@@ -12,6 +12,10 @@ Scope: the demo account both fakes serve — the Electron mock adapter
   one premium sticker, one custom emoji, a channel post, the 通讯录 people), comment
   threads on the posts that own one, and the contact fields the address book reads.
   Chat 3 carries one forwarded row (`forward`) so the 转发自 line is visible without TDLib.
+- A group's rows carry their member's name (`text()` takes it; a private chat's rows keep
+  the generic 「对方」 because its header names the person), and `senderById` reads that name
+  back for a member's 资料卡 — the transcript's sender line, the 聊天信息 grid and the card
+  agree about who posted.
 - `seed.ts` — the dataset's shape (`FixtureSeed`, `FixtureOptions`, `SeedMedia`).
   Split out of `data.ts` when the channel fixtures pushed it to its size budget;
   `FixtureSeed` carries `canPost` and `joined` for channels, `contact.bio` /
@@ -32,7 +36,8 @@ Scope: the demo account both fakes serve — the Electron mock adapter
   the finished text a fixture carries, so the centered notices can be seen without
   TDLib. Split out of `data.ts` for the same size budget.
 - `lookup.ts` — the lookups both fakes make over the dataset: `seedByChatId` /
-  `seedByUserId` / `seedByUsername` (a person's handle or a bot's), `memberByUsername`
+  `seedByUserId` / `seedByUsername` (a person's handle or a bot's), `senderById` (a group
+  member who has no private chat, for their 资料卡), `memberByUsername`
   (添加成员), `botSeedByUsername` / `firstBotSeed` / `botCommandsAnswer` and
   `commonGroupIds` (共同群聊). They return ids or seed rows, so each fake maps them to
   its own chat objects.

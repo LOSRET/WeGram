@@ -26,6 +26,8 @@ export interface PreviewPerson {
   avatarUrl?: string
   bio?: string
   note?: string
+  /** In the address book; a group member the fixture knows from their rows is not. */
+  isContact?: boolean
   bot?: FakeBotProfile
 }
 

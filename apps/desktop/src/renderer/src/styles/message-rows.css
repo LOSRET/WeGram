@@ -12,6 +12,24 @@
   flex-direction: row-reverse;
 }
 
+/* 资料卡 (§9.9): a message avatar is the way into its sender's card. The button
+   only wraps the measured 38 px box — no padding, no size of its own — so the row's
+   geometry, and the album's own-width maths that reads MSG_AVATAR, stay unchanged. */
+.wx-avatar-btn {
+  display: block;
+  flex: none;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  line-height: 0;
+  cursor: pointer;
+}
+
+.wx-avatar-btn:hover .wx-avatar {
+  opacity: 0.85;
+}
+
 .wx-message-stack {
   display: flex;
   flex-direction: column;

@@ -19,6 +19,11 @@ export const INFO_MEMBER_LIMIT = 12
 export interface PersonTile {
   /** Chat or user id — the seed of the initial-avatar colour. */
   id: number
+  /**
+   * The person behind this face, when the tile is a real member. 资料卡 is keyed by
+   * user id, so the fallback face (the conversation itself) carries none.
+   */
+  userId?: number
   title: string
   avatarUrl?: string
 }
@@ -35,6 +40,7 @@ export function personTiles(members: ChatMember[], chat: ChatSummary): PersonTil
   if (members.length > 0) {
     return members.map((member) => ({
       id: member.userId,
+      userId: member.userId,
       title: member.title,
       ...(member.avatarUrl ? { avatarUrl: member.avatarUrl } : {}),
     }))

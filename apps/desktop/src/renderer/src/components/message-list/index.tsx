@@ -96,6 +96,8 @@ export interface MessageListProps {
   onTogglePin: (message: Message) => void
   /** 即时预览: a link card's ⚡ bar, opened by the pane's reader (§8.9). */
   onOpenInstantView?: (preview: LinkPreview) => void
+  /** 资料卡: a row's avatar opens its sender's card (design doc §9.9). */
+  onOpenProfile: (userId: number) => void
 }
 
 interface MenuState {
@@ -158,6 +160,7 @@ export function MessageList({
   onOpenStickerSet,
   onBotCommand,
   onOpenInstantView,
+  onOpenProfile,
   pinnedMessageId,
   onTogglePin,
 }: MessageListProps) {
@@ -369,6 +372,7 @@ export function MessageList({
                   onCancelSend={onCancelSend}
                   onOpenStickerSet={onOpenStickerSet}
                   onBotCommand={onBotCommand}
+                  onOpenProfile={onOpenProfile}
                   {...(onOpenInstantView ? { onOpenInstantView } : {})}
                 />
               </div>

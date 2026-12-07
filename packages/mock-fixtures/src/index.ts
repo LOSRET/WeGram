@@ -10,6 +10,7 @@ export {
   firstBotSeed,
   memberByUsername,
   seedByChatId,
+  senderById,
   seedByUserId,
   seedByUsername,
 } from './lookup'

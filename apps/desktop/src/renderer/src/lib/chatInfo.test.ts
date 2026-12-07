@@ -21,7 +21,12 @@ describe('personTiles', () => {
     expect(tiles[1]?.title).toBe('小李')
   })
 
+  it('names the person behind a member tile, so its face can open 资料卡', () => {
+    expect(personTiles([member], chat)[0]?.userId).toBe(42)
+  })
+
   it('falls back to the conversation itself when there is no member list', () => {
+    // The fallback face is the chat's own, not a person: no userId, no card.
     expect(personTiles([], chat)).toEqual([{ id: 7, title: '某某群' }])
   })
 

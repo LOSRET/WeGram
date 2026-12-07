@@ -10,6 +10,7 @@ import {
   seedByChatId,
   seedByUserId,
   seedByUsername,
+  senderById,
 } from './lookup'
 import type { FixtureSeed } from './seed'
 
@@ -35,7 +36,31 @@ function seeds(): Map<number, FixtureSeed> {
       commands: [{ command: 'start', description: '开始' }],
     },
   })
-  map.set(2, { chat: chat(2, '产品群'), messages: [] })
+  map.set(2, {
+    chat: chat(2, '产品群'),
+    messages: [
+      {
+        id: 1,
+        chatId: 2,
+        senderId: 27,
+        senderName: '阿豪',
+        outgoing: false,
+        date: 100,
+        kind: 'text',
+        text: '早',
+      },
+      {
+        id: 2,
+        chatId: 2,
+        senderId: 28,
+        senderName: '我自己',
+        outgoing: true,
+        date: 101,
+        kind: 'text',
+        text: '早',
+      },
+    ],
+  })
   map.set(4, { chat: chat(4, '频道', { kind: 'channel' }), messages: [] })
   return map
 }
@@ -88,5 +113,17 @@ describe('seed lookups', () => {
   it('lists only the shared groups that still exist', () => {
     expect(commonGroupIds(seeds(), 37)).toEqual([2])
     expect(commonGroupIds(seeds(), 999)).toEqual([])
+  })
+
+  it('resolves a group member who has no private chat of their own', () => {
+    // A member's 资料卡 has to exist for the avatar click; the sender line is the
+    // only identity the dataset has for them.
+    expect(senderById(seeds(), 27)).toEqual({ userId: 27, title: '阿豪' })
+  })
+
+  it('never builds a person out of our own row or a chat-sent post', () => {
+    expect(senderById(seeds(), 28)).toBeNull()
+    expect(senderById(seeds(), 0)).toBeNull()
+    expect(senderById(seeds(), 999)).toBeNull()
   })
 })

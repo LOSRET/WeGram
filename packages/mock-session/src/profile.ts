@@ -89,6 +89,12 @@ export interface ProfileSource {
   /** The seed's own 备注 (`userFullInfo.note`); absent when it has none. */
   note?: string
   bot?: FakeBotProfile
+  /**
+   * In the address book (`user.is_contact`). The seeds' own people are contacts;
+   * a group member the fixture knows only from their rows is not, and the card
+   * then offers 添加为联系人 instead of 删除联系人.
+   */
+  isContact?: boolean
   commonChats: number
 }
 
@@ -137,7 +143,7 @@ export function composeProfile(
     commonChats: source.commonChats,
     // Everyone in the fake address book is a contact unless this session removed
     // them; a bot is never one — TDLib's `getContacts` does not list bots either.
-    isContact: overrides.contact ?? !isBot,
+    isContact: overrides.contact ?? (source.isContact ?? !isBot),
     blocked: overrides.blocked ?? false,
     // 举报 a human is not a TDLib path (`can_report_user` wants a bot), so the card
     // mirrors the real client: only a bot is reportable.
