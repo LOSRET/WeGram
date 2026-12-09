@@ -1,9 +1,10 @@
 import { errorMessage, invoke } from '@renderer/lib/ipc'
+import { LockScreen } from '@renderer/components/LockScreen'
 import { MainShell } from '@renderer/components/MainShell'
 import { PerfPanel } from '@renderer/components/PerfPanel'
 import { useAppStore } from '@renderer/store/useAppStore'
 import type { MessageOp } from '@wegram/protocol'
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 
 import { classifySeq, needsResync } from './lib/eventSeq'
 import { activateChat } from './lib/openChat'
@@ -21,7 +22,23 @@ export function App() {
   const activeAccountId = useAppStore((state) => state.activeAccountId)
   const theme = useAppStore((state) => state.theme)
   const messageTextSize = useAppStore((state) => state.messageTextSize)
+  /** 本地锁: main owns the answer; this window only covers the account when it is on. */
+  const [locked, setLocked] = useState(false)
   const ready = auth.kind === 'ready'
+
+  useEffect(() => {
+    let cancelled = false
+    void invoke('lock:get')
+      .then((state) => {
+        if (!cancelled) setLocked(state.locked)
+      })
+      .catch(() => {
+        // A failed read must not put the app behind a lock it cannot open.
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   useEffect(() => {
     document.documentElement.dataset['theme'] = theme
@@ -267,6 +284,15 @@ export function App() {
           })
           .catch((cause) => useAppStore.getState().setError(errorMessage(cause)))
       }),
+      /**
+       * 本地锁 (design doc §9.11.3): a global event, so every window knows. The shell
+       * is the one that paints the cover; main closes the settings / viewer windows
+       * before it publishes, which is why they never need to handle this.
+       */
+      window.tg.on('evt:lock', (event) => {
+        track(event.seq)
+        setLocked(event.payload.locked)
+      }),
       window.tg.on('evt:error', (event) => {
         track(event.seq)
         store.setError(event.payload.message)
@@ -343,6 +369,7 @@ export function App() {
       {/* 多账号: a switch remounts the shell, so no component can keep the old
           account's list, transcript or scroll position. */}
       <MainShell key={activeAccountId ?? 0} />
+      {locked ? <LockScreen onUnlocked={() => setLocked(false)} /> : null}
       {showPerfPanel ? <PerfPanel /> : null}
     </>
   )

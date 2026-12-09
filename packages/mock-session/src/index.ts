@@ -46,6 +46,20 @@ export type {
   TopicReadable,
   TopicRecord,
 } from './topics'
+export { createFakeSecurity } from './security'
+export type {
+  FakeBlockedSender,
+  FakeBlockedSenderKind,
+  FakePrivacyItem,
+  FakePrivacyPreset,
+  FakePrivacyState,
+  FakePrivacyWrite,
+  FakeSecurity,
+  FakeSecurityInput,
+  FakeSession,
+  FakeSessionKind,
+  FakeSessionsState,
+} from './security'
 export { forwardedOrigin } from './forward'
 export type { ForwardableRow, ForwardedOrigin } from './forward'
 export { searchChatRows, searchMessageRows, searchMessagesInScope } from './search'

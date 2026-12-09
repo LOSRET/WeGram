@@ -6,6 +6,7 @@ import type {
   ConnectionState,
   Contact,
   CustomEmojiSticker,
+  InstalledStickerSet,
   InvokeRequest,
   InvokeResponse,
   Message,
@@ -14,8 +15,10 @@ import type {
   NotificationScopes,
   ProxyConfig,
   ProxyTestResult,
+  ProfileWrite,
   ScopeNotificationSettings,
   Self,
+  SelfProfile,
   StickerSet,
   StickerSetSummary,
   StorageFreed,
@@ -42,6 +45,7 @@ import * as stickers from './stickers'
 import { createBotApi } from './bot-api'
 import { createMiniAppApi } from './webapp-api'
 import { createChatApi } from './chat-api'
+import { createSecurityApi } from './security-api'
 import { createSendApi } from './send-api'
 import { createTopicApi } from './topic-api'
 import { createUserApi } from './user-api'
@@ -291,6 +295,68 @@ export class TdlibAdapter extends AdapterEmitter implements TelegramAdapter {
   }
 
   /**
+   * 编辑资料 (design doc §9.11.3): the editable surface, i.e. `me()` plus the bio.
+   * The bio is the one field that only lives in `userFullInfo`, which is why this
+   * asks TDLib instead of reusing the auth snapshot.
+   */
+  async profile(): Promise<SelfProfile> {
+    const me = await this.me()
+    const bio = await actions.readSelfBio(this.actionDeps)
+    return {
+      firstName: me.firstName,
+      lastName: me.lastName ?? '',
+      username: me.username ?? '',
+      bio,
+      ...(me.phone ? { phone: me.phone } : {}),
+      ...(me.avatarUrl ? { avatarUrl: me.avatarUrl } : {}),
+    }
+  }
+
+  /**
+   * 保存资料. Every field the form showed is written, so clearing the bio or the
+   * username is an empty string rather than "leave it alone". The auth snapshot is
+   * updated too: the shell's header reads it, and a renamed account must not wait
+   * for a restart to show the new name.
+   */
+  async updateProfile(input: ProfileWrite): Promise<SelfProfile> {
+    const current = await this.profile()
+    await actions.writeSelfProfile(this.actionDeps, input, current)
+    if (this.auth.kind === 'ready') {
+      this.setAuth({
+        kind: 'ready',
+        me: {
+          id: this.auth.me.id,
+          firstName: input.firstName,
+          ...(input.lastName ? { lastName: input.lastName } : {}),
+          ...(input.username ? { username: input.username } : {}),
+          ...(this.auth.me.phone ? { phone: this.auth.me.phone } : {}),
+          ...(this.auth.me.avatarUrl ? { avatarUrl: this.auth.me.avatarUrl } : {}),
+        },
+      })
+    }
+    return this.profile()
+  }
+
+  /**
+   * 更换头像: uploads the picked file and waits for the new picture, so the panel
+   * paints it instead of the previous face. A failed download still answers the
+   * profile (without an avatar URL); the photo itself was accepted.
+   */
+  async setProfilePhoto(filePath: string): Promise<SelfProfile> {
+    await actions.setSelfProfilePhoto(this.actionDeps, filePath)
+    const raw = (await this.invoke({ _: 'getMe' })) as TdObject
+    const fileId: number | undefined = raw?.profile_photo?.small?.id ?? raw?.profile_photo?.big?.id
+    if (fileId) {
+      try {
+        await this.avatars.loadSelf(fileId)
+      } catch {
+        // The photo is set; only its local preview failed.
+      }
+    }
+    return this.profile()
+  }
+
+  /**
    * The chat endpoints. Their TDLib calls live in `chat-api.ts`; the lazy deps
    * keep this initializer safe before the constructor has built `actionDeps`
    * (it is read on the first call, not at construction).
@@ -448,6 +514,18 @@ export class TdlibAdapter extends AdapterEmitter implements TelegramAdapter {
   readonly reportUser = this.userApi.reportUser
   readonly reportMessage = this.userApi.reportMessage
 
+  /** 隐私与安全 + 登录设备 (design doc §9.11.3); `security-api.ts`. */
+  private readonly securityApi = createSecurityApi(() => this.actionDeps)
+  readonly activeSessions = this.securityApi.activeSessions
+  readonly terminateSession = this.securityApi.terminateSession
+  readonly terminateOtherSessions = this.securityApi.terminateOtherSessions
+  readonly privacyState = this.securityApi.privacyState
+  readonly setPrivacy = this.securityApi.setPrivacy
+  readonly blockedSenders = this.securityApi.blockedSenders
+  readonly unblockSender = this.securityApi.unblockSender
+  readonly passwordState = this.securityApi.passwordState
+  readonly setPassword = this.securityApi.setPassword
+
   /** Bots: commands, inline-button callbacks and inline queries; `bot-api.ts`. */
   private readonly botApi = createBotApi(() => this.actionDeps)
   readonly botCommands = this.botApi.botCommands
@@ -511,6 +589,14 @@ export class TdlibAdapter extends AdapterEmitter implements TelegramAdapter {
     })
   }
 
+  /** 贴纸管理: the installed sets with their counts. */
+  async installedStickerSets(): Promise<InstalledStickerSet[]> {
+    return stickers.installedStickerSets({
+      invoke: (method) => this.invoke(method),
+      mapper: this.mapper,
+    })
+  }
+
   async getStickerSet(setId: string): Promise<StickerSet> {
     return stickers.getStickerSet(
       { invoke: (method) => this.invoke(method), mapper: this.mapper },
@@ -546,6 +632,11 @@ export class TdlibAdapter extends AdapterEmitter implements TelegramAdapter {
 
   async testProxy(config: ProxyConfig): Promise<ProxyTestResult> {
     return testProxyConfig(this.proxyDeps, config)
+  }
+
+  /** 自动下载: applies the three presets; see actions/downloads.ts. */
+  async setAutoDownload(state: Parameters<typeof actions.setAutoDownload>[1]): Promise<void> {
+    return actions.setAutoDownload(this.actionDeps, state)
   }
 
   async setPreferIpv6(prefer: boolean): Promise<void> {

@@ -65,10 +65,7 @@ export function createTray(options: TrayOptions): void {
     // Some Windows sessions have no notification area for the process (a service
     // window station, a locked desktop). A missing tray must not keep the app
     // from starting — the shell is still reachable.
-    logger.warn(
-      'tray icon unavailable:',
-      error instanceof Error ? error.message : String(error),
-    )
+    logger.warn('tray icon unavailable:', error instanceof Error ? error.message : String(error))
   }
 }
 
@@ -82,6 +79,8 @@ export function setTraySummary(summary: {
   accounts: number
   unread: number
   activeName: string
+  /** 角标未读数: when false the tooltip still counts, the icon stays plain. */
+  badge: boolean
 }): void {
   if (!tray) return
   const parts = ['WeGram']
@@ -91,7 +90,7 @@ export function setTraySummary(summary: {
   tray.setToolTip(parts.join(' · '))
 
   const images = trayIcons()
-  if (images) tray.setImage(summary.unread > 0 ? images.unread : images.base)
+  if (images) tray.setImage(summary.badge && summary.unread > 0 ? images.unread : images.base)
 }
 
 export function destroyTray(): void {

@@ -12,7 +12,16 @@ schemas), `errors.ts` (`AppError`) and the modules split out as those two files 
 app settings, `app:info`), `network.ts` (the TDLib network-option channels —
 `prefer_ipv6`), `notification.ts` (消息通知: the three scope DTOs + the local 桌面通知
 switch, and their `notifications:*` channel table), `storage.ts` (数据与存储:
-the cache usage, 缓存上限, 清理缓存 and their `storage:*` channel table), `viewer.ts` (the 图片和视频 window's payloads),
+the cache usage, 缓存上限, 清理缓存 and their `storage:*` channel table), `privacy.ts`
+(隐私与安全's six rules as presets + `privacy:*`), `blocked.ts` (黑名单's sender rows
++ `blocked:*`), `sessions.ts` (登录设备's session rows + `sessions:*`), `downloads.ts` (自动下载's
+three presets, 保存位置 and their `downloads:*`), `shortcuts.ts` (唤出主窗口 and 截图's
+accelerators + `shortcuts:*`), `password.ts` (两步验证: the state DTO and
+`password:get` / `password:set` — the password is write-only across IPC), `lock.ts`
+(本地锁: `LockState`, the PIN regex, `lock:*` and the auto-lock choices), `profile.ts`
+(编辑资料: `SelfProfile`, `ProfileWrite`, `profile:get` / `set` / `pickPhoto`),
+`screenshot.ts` (截图's overlay state, `screenshot:state` / `capture` / `cancel`) and
+`update.ts` (关于 → 检查更新: `UpdateCheck`, `update:check` / `open`), `viewer.ts` (the 图片和视频 window's payloads),
 `chat.ts` (the chat DTOs: kind/summary/member/pinned message/invite link/chat ops),
 `chats.ts` (the chat domain's channel keys and schemas), `qr.ts` (the 群二维码
 window's channels), `poll.ts` (the poll DTO + the vote/add-option/refresh channels; the
@@ -41,8 +50,10 @@ main-only; design doc §9.4.1),
 `reaction.ts` (the 表情回应 chip DTO, display-only for now), `properties.ts` (the
 per-message capability answer the context menu reads) and `web.ts` (即时预览: the
 `web:instantView` channel and the rich-block page the reader draws). The channel tables of `chats.ts`, `qr.ts`, `send.ts`, `presence.ts`,
-`network.ts`, `notification.ts` and `storage.ts` are spread into the two command
-tables; `events.ts` owns its own.
+`network.ts`, `notification.ts`, `storage.ts`, `privacy.ts`, `blocked.ts`,
+`sessions.ts`, `downloads.ts`, `shortcuts.ts`, `password.ts`, `lock.ts`, `profile.ts`,
+`screenshot.ts` and `update.ts` are spread into the two command tables; `events.ts`
+owns its own (including `evt:lock`).
 The package is exported straight from source (`src/index.ts`, no build step), so
 `pnpm typecheck` in the consumer is the only build. A new field that pushes `dto.ts`
 over the budget is a signal to split the domain out, not to raise the cap.
@@ -63,11 +74,16 @@ over the budget is a signal to split the domain out, not to raise the cap.
   `accountEnvelope()` instead and carry `accountId`; their channels are listed in
   `accountScopedEvents`. The counter stays one per process — splitting it per
   account would make every window see permanent holes.
-- Secrets never travel in clear text: password / MTProxy secret cross IPC only as
-  `MASK` (`'***'`), and the main process seals them through
-  `main/security/secrets.ts`.
+- A stored secret never travels back in clear text: the MTProxy secret crosses IPC
+  only as `MASK` (`'***'`) and is sealed through `main/security/secrets.ts`. 两步验证's
+  password is the write-only case below — it goes renderer → main once and is never
+  answered back.
 - Types are inferred from schemas (`z.infer`); do not hand-write a parallel
   interface, and do not use `z.any()` — a field with no shape hides adapter bugs.
+- **A password is write-only across IPC, and a local lock stores no PIN.** 两步验证's
+  `password:set` request carries the value once; every answer is `PasswordState`
+  (hasPassword / hint / hasRecoveryEmail / pendingResetDate). 本地锁's PIN never appears in
+  any DTO: main hashes it with scrypt and stores the digest in `ui.db`.
 - **A media kind is a different send, not a label.** `media:pick` asks for `'media'`
   (the 图片与视频 dialog filter) or `'file'`; `media:send` then takes `photo` / `video` /
   `file`, and the renderer's `lib/attachKind.ts` is what maps a picked path to one.

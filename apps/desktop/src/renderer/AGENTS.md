@@ -12,10 +12,16 @@ main.tsx              route by hash: plain = shell, #viewer = viewer, #login = l
 App.tsx               shell only (auth ready) + the ONE place that subscribes to evt:*
 screens/LoginWindow.tsx  the standalone login window: chrome + its four bodies
 screens/SettingsWindow.tsx  the 设置 window (`#settings`, design doc §9.11): a frameless
-                         640×558 sheet with its own nav (账号与安全 / 通用 / 消息通知 / 数据与
-                         存储 / 网络与代理 / 关于 — §9.11.3's order) and `components/settings/`
+                         640×558 sheet with its own nav (账号与安全 / 通用 / 消息通知 / 快捷键 /
+                         数据与存储 / 网络与代理 / 隐私与安全 / 关于 — §9.11.3's order) and `components/settings/`
                          panels; it owns
                          no shell state and repaints from `evt:theme`
+screens/ScreenshotOverlay.tsx  截图's full-screen selection (`#screenshot`, design doc
+                         §9.11.3): the frozen display as an <img>, a drag rectangle whose
+                         huge box-shadow is the dim, and the crop encoded on a canvas with
+                         `naturalWidth / innerWidth` (a 125 % display stays exact). It asks
+                         `screenshot:state`, sends `screenshot:capture` and never sees a
+                         filesystem path; main closes the window after the answer.
 screens/InstantViewWindow.tsx  即时预览's own window (`#instantview`, design doc §8.9):
                          toolbar (title, page zoom, 在浏览器打开) + `components/instant-view/
                          InstantViewPage.tsx` (the `web:instantView` fetch + RichMessage)
@@ -57,6 +63,10 @@ components/message-list/  virtualiser + MessageRow + Divider + the scroll hooks:
                          views/author-signature/time footer; the one-bubble channel composition is
                          styles/channel.css), PremiumStickerEffect (a Premium sticker's
                          second TGS, painted once at 1.49× the sticker and replayed on tap)
+components/LockScreen.tsx  本地锁's cover (design doc §9.11.3): a centred PIN card over the
+                         whole shell. Esc deliberately does nothing (no useEscapeKey); a
+                         wrong PIN shows main's message and clears the box, a successful
+                         `lock:unlock` lets App drop the cover (`evt:lock` / the answer).
 components/Modal.tsx     the ONE modal shell: backdrop + centred sheet, click-outside
                          closes, Esc closes (class `wx-modal` + the caller's variant),
                          role=dialog/aria-label, and a form variant for sheets with
@@ -134,7 +144,9 @@ components/ExpressionPicker.tsx  the picker's state + composition
 components/settings/      the 设置 panels: SettingsNav / SettingsGroup / SettingsRow /
                          SettingsSelect (the custom dropdown: bordered trigger + green
                          chevron badge + a portalled listbox; not a native <select>) +
-                         AccountPanel / GeneralPanel (通用: 外观, 消息字号,
+                         AccountPanel (账号与安全: identity, 登录设备 from
+                         `sessions:list` — 下线 / 退出所有其他设备 behind a confirm
+                         sheet, and 退出登录 likewise) / GeneralPanel (通用: 外观, 消息字号,
                          关闭主窗口, 发送消息, 开机自启 — the OS login item, disabled unless
                          the build may write it) / NotificationPanel
                          (消息通知: 桌面通知 is local, the 私聊/群聊/频道 triples are TDLib's
@@ -142,9 +154,22 @@ components/settings/      the 设置 panels: SettingsNav / SettingsGroup / Setti
                          write) / StoragePanel (数据与存储: TDLib's per-type cache usage,
                          缓存上限 in ui.db, and 清理缓存 with the official dialog's tickable
                          rows; a deletion arrives as `evt:mediaCleared`, so the store drops
-                         its cached media URLs) /
-                         NetworkPanel / AboutPanel (styles/settings.css holds the measured
-                         tokens)
+                         its cached media URLs) / PrivacyPanel (隐私与安全: the six
+                         `userPrivacySetting*` rules as 所有人/联系人/没有人; a rule set with
+                         named exceptions reads 自定义 and is left intact, plus 黑名单 from
+                         `blocked:list` with 移出) / DownloadSettings (数据与存储: 自动下载's
+                         three network presets + 保存位置's folder picker, both `downloads:*`) /
+                         ShortcutsPanel (快捷键: a capture-phase keydown becomes the 唤出主窗口
+                         or 截图 accelerator through `lib/accelerator.ts`; main registers the
+                         pair first and 恢复默认 resets both) / ProfileEditDialog (编辑资料:
+                         name / username / bio + 更换头像, which asks `profile:pickPhoto` and
+                         applies at once) / TwoStepDialog (两步验证: set / change / disable in
+                         one `password:set`; the password is write-only) / LockPinDialog
+                         (本地锁: enable / change / disable, 4–8 digits) / StickerManager
+                         (数据与存储 → 贴纸包: `stickers:installed` + 移除 through
+                         `stickers:changeSet`) / NetworkPanel / AboutPanel (版本, 检查更新
+                         through `update:check` + 打开发布页; styles/settings.css holds the
+                         measured tokens)
 components/proxy/         ProxyForm: the one proxy form, shown by the login window's
                          modal (`ProxyPanel`) and inline by 网络与代理 — 跟随系统代理
                          (default) / 手动配置 / 不使用代理 at the top, the manual fields
@@ -253,6 +278,9 @@ lib/useChatAvatarPrefetch.ts  头像按需: coalesces the visible window into
 lib/self.ts           SelfIdentity + selfIdentity(auth); one placeholder id (1000)
 lib/popupPlacement.ts (pure, unit-tested) "which edge does this card hang from"
 lib/selectKey.ts      (pure, unit-tested) the settings dropdown's Arrow/Home/End movement
+lib/accelerator.ts    (pure, unit-tested) 快捷键's keydown → Electron accelerator, and
+                      the Ctrl+Alt+W spelling the panel prints
+lib/sessionInfo.ts    (pure, unit-tested) 登录设备's last-active and row-meta wording
 lib/mediaBox.ts       (pure, unit-tested) the reserved media box + percent text
 lib/unreadBoundary.ts (type only) the snapshot a chat opens with; `UnreadMarker` is an alias
 lib/listMetrics.ts    (pure, unit-tested via scripts/style-contract) the virtualised row height
@@ -470,6 +498,16 @@ The renderer is a sandboxed web page: **no `electron`, no `node:*`, no `tdl`**
   its position once, on first paint. An unread block shorter than the viewport is
   clamped to the bottom on purpose — the divider stays visible above it, and "fixing"
   that with more scrolling only spins with the pane hidden.
+- **本地锁's cover is not a modal and Esc does nothing.** `LockScreen` renders inside
+  the shell (`App.tsx`) above `MainShell`, so unlocking returns to the same conversation;
+  it must not mount `useEscapeKey`, and it must not be reachable around: main closes the
+  settings / viewer / Mini App / report windows when the lock engages. A failed read of
+  `lock:get` leaves the app **unlocked** — a broken row must not brick the client.
+- **截图 crops on a canvas, never in main.** The overlay's `<img>` is the display at
+  physical resolution while the drag is in CSS pixels; draw through
+  `naturalWidth / innerWidth` (and `state.width`, which is the same number) or a 125 %
+  screen saves the wrong rectangle. The rectangle is `pointerdown/move/up` with pointer
+  capture; the action bar stops `pointerdown` so pressing it never starts a new selection.
 - **The login window (`#login`) must not boot the shell.** It has its own tiny
   state (auth + theme) and only follows `evt:auth`; hydrating the zustand chat store
   there would give one account two writers. Its 280 px modal is the shell's

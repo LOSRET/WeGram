@@ -19,8 +19,23 @@ import { pollInvokeChannels, pollInvokeSchemas } from './poll'
 import { networkInvokeChannels, networkInvokeSchemas } from './network'
 import { notificationInvokeChannels, notificationInvokeSchemas } from './notification'
 import { storageInvokeChannels, storageInvokeSchemas } from './storage'
+import { privacyInvokeChannels, privacyInvokeSchemas } from './privacy'
+import { blockedInvokeChannels, blockedInvokeSchemas } from './blocked'
+import { sessionInvokeChannels, sessionInvokeSchemas } from './sessions'
+import { downloadsInvokeChannels, downloadsInvokeSchemas } from './downloads'
+import { shortcutInvokeChannels, shortcutInvokeSchemas } from './shortcuts'
+import { passwordInvokeChannels, passwordInvokeSchemas } from './password'
+import { lockInvokeChannels, lockInvokeSchemas } from './lock'
+import { updateInvokeChannels, updateInvokeSchemas } from './update'
+import { profileInvokeChannels, profileInvokeSchemas } from './profile'
+import { screenshotInvokeChannels, screenshotInvokeSchemas } from './screenshot'
 import { accountInvokeChannels, accountInvokeSchemas } from './account'
-import { customEmojiStickerSchema, stickerSetSchema, stickerSetSummarySchema } from './stickers'
+import {
+  customEmojiStickerSchema,
+  installedStickerSetSchema,
+  stickerSetSchema,
+  stickerSetSummarySchema,
+} from './stickers'
 import {
   appInfoSchema,
   appSettingsPatchSchema,
@@ -170,6 +185,8 @@ export const invokeChannels = [
   'media:send',
   'stickers:sets',
   'stickers:set',
+  /** 贴纸管理: the installed packs as rows (设置 → 数据与存储). */
+  'stickers:installed',
   /**
    * Installs, removes or archives one set (TDLib `changeStickerSet`); the
    * adapter announces the reloaded list as `evt:stickerSets`.
@@ -218,6 +235,23 @@ export const invokeChannels = [
   ...notificationInvokeChannels,
   /** 数据与存储: TDLib's cache statistics, 缓存上限 and 清理缓存; ./storage.ts. */
   ...storageInvokeChannels,
+  /** 隐私与安全: the six privacy rules and the block list; ./privacy.ts, ./blocked.ts. */
+  ...privacyInvokeChannels,
+  ...blockedInvokeChannels,
+  /** 登录设备: the account's active sessions; ./sessions.ts. */
+  ...sessionInvokeChannels,
+  /** 自动下载 / 保存位置 and 唤出主窗口's global shortcut; ./downloads.ts, ./shortcuts.ts. */
+  ...downloadsInvokeChannels,
+  ...shortcutInvokeChannels,
+  /** 账号与安全's 编辑资料 and 两步验证; ./profile.ts, ./password.ts. */
+  ...profileInvokeChannels,
+  ...passwordInvokeChannels,
+  /** 隐私与安全's 本地锁; ./lock.ts. */
+  ...lockInvokeChannels,
+  /** 截图's overlay window; ./screenshot.ts. */
+  ...screenshotInvokeChannels,
+  /** 关于 → 检查更新; ./update.ts. */
+  ...updateInvokeChannels,
   'app:info',
   /** The login window's 进入 button: main swaps it for the shell window. */
   'login:enter',
@@ -510,6 +544,8 @@ export const invokeSchemas = {
   },
   'stickers:sets': { request: noPayload, response: z.array(stickerSetSummarySchema) },
   'stickers:set': { request: z.object({ setId: z.string().min(1) }), response: stickerSetSchema },
+  /** 贴纸管理: the installed sets with their counts, for 数据与存储. */
+  'stickers:installed': { request: noPayload, response: z.array(installedStickerSetSchema) },
   /**
    * `installed: false` removes the set from the account; `{ installed: true,
    * archived: true }` files it away (it stays installed and leaves the panel).
@@ -648,6 +684,16 @@ export const invokeSchemas = {
   ...networkInvokeSchemas,
   ...notificationInvokeSchemas,
   ...storageInvokeSchemas,
+  ...privacyInvokeSchemas,
+  ...blockedInvokeSchemas,
+  ...sessionInvokeSchemas,
+  ...downloadsInvokeSchemas,
+  ...shortcutInvokeSchemas,
+  ...profileInvokeSchemas,
+  ...passwordInvokeSchemas,
+  ...lockInvokeSchemas,
+  ...screenshotInvokeSchemas,
+  ...updateInvokeSchemas,
   'app:info': { request: noPayload, response: appInfoSchema },
   'login:enter': { request: noPayload, response: noPayload },
   'login:close': { request: noPayload, response: noPayload },

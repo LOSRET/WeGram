@@ -4,7 +4,9 @@ import { useEffect, useState } from 'react'
 import { errorMessage, invoke } from '@renderer/lib/ipc'
 import { cacheShare, formatStorageSize, sumBucketSizes } from '@renderer/lib/storage'
 
+import { DownloadSettings } from './DownloadSettings'
 import { SettingsGroup } from './SettingsGroup'
+import { StickerManager } from './StickerManager'
 import { SettingsRow } from './SettingsRow'
 import { SettingsSelect } from './SettingsSelect'
 
@@ -133,7 +135,7 @@ export function StoragePanel() {
         >
           <span className="wx-set-value">{size(mediaSize + databaseSize)}</span>
         </SettingsRow>
-        <SettingsRow label="缓存上限" description="超过后清理最久未使用的媒体缓存">
+        <SettingsRow label="缓存上限">
           {/* A control is never painted with a value the panel has not read, and
               while the trim runs the old ceiling would be a lie. */}
           {busy === 'limit' ? (
@@ -149,6 +151,10 @@ export function StoragePanel() {
           )}
         </SettingsRow>
       </SettingsGroup>
+
+      <DownloadSettings />
+
+      <StickerManager />
 
       <SettingsGroup title="清理缓存">
         {buckets.length === 0 ? (
@@ -190,9 +196,7 @@ export function StoragePanel() {
                 : chosenSize > 0
                   ? `清理缓存 ${size(chosenSize)}`
                   : '清理缓存'}
-            </button>
-            <p className="wx-set-note">缩略图、头像和壁纸不会被清理；媒体需要时会重新下载。</p>
-          </>
+            </button>          </>
         )}
       </SettingsGroup>
 

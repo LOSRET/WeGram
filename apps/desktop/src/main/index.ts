@@ -1,8 +1,23 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import type { AppInfo, AuthState, ConnectionState, ProxyConfig } from '@wegram/protocol'
-import { app, BrowserWindow, dialog, nativeTheme, powerMonitor, session } from 'electron'
+import { AppError, DEFAULT_SCREENSHOT_SHORTCUT, DEFAULT_SUMMON_SHORTCUT } from '@wegram/protocol'
+import type {
+  AppInfo,
+  AuthState,
+  ConnectionState,
+  ProxyConfig,
+  ShortcutsState,
+} from '@wegram/protocol'
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  globalShortcut,
+  nativeTheme,
+  powerMonitor,
+  session,
+} from 'electron'
 
 import { parseApiCredentials } from './credentials'
 import { createHandlers } from './ipc/handlers'
@@ -17,7 +32,19 @@ import { describeProxy, parseProxyUrl } from './proxy-url'
 import { reachableOverTcp, readSystemProxy } from './system-proxy'
 import { SettingsStore } from './store/settings'
 import { cacheLimitBytes } from './storage-usage'
-import { getCacheLimit, getCloseBehavior, getDesktopNotifications } from './store/prefs'
+import {
+  getAutoDownload,
+  getBadgeNotifications,
+  getCacheLimit,
+  getCloseBehavior,
+  getDesktopNotifications,
+  getDownloadPath,
+  getScreenshotShortcut,
+  getSummonShortcut,
+  hasAutoDownloadSettings,
+  setScreenshotShortcut,
+  setSummonShortcut,
+} from './store/prefs'
 import { UiDatabase } from './store/ui-db'
 import { envTestDc } from './accounts/dirs'
 import { AccountManager } from './accounts/manager'
@@ -39,6 +66,9 @@ import {
 import { closeInstantViewWindow, setInstantViewTheme } from './instant-view-window'
 import { closeMiniAppWindow, setMiniAppTheme } from './mini-app-window'
 import { closeReportWindow } from './report-window'
+import { createLockController } from './lock-controller'
+import type { LockController } from './lock-controller'
+import { startScreenshot } from './screenshot'
 import {
   applyTitleBarTheme,
   createMainWindow,
@@ -94,6 +124,12 @@ let authInteracted = false
  */
 /** 缓存上限 is applied once per account per signed-in session (see applyCacheLimit). */
 const cacheLimitApplied = new Set<number>()
+/** 自动下载 is replayed once per account per signed-in session (applyAutoDownload). */
+const autoDownloadApplied = new Set<number>()
+/** 本地锁's live state; created with the windows it must close. */
+let lock: LockController | null = null
+/** The accelerators currently registered for 快捷键; `null` means off. */
+let shortcuts: ShortcutsState = { summon: null, screenshot: null }
 /**
  * 多账号: the account 添加账号 is signing in. Its login window is bound to that
  * account (not to the active one); closing it before the client is ready cancels
@@ -102,7 +138,6 @@ const cacheLimitApplied = new Set<number>()
 let pendingLogin: { accountId: number } | null = null
 /** 多账号: republishes the account list from the window layer (bootstrap owns it). */
 let refreshAccounts: (() => void) | null = null
-
 
 loadDotEnv()
 
@@ -236,8 +271,13 @@ async function bootstrap(): Promise<void> {
     // 缓存上限 is per client and once per signed-in session, so it is applied for
     // every account — including a background one that signs in later.
     if (event.type === 'auth') {
-      if (event.state.kind === 'ready') applyCacheLimit(accountId)
-      else cacheLimitApplied.delete(accountId)
+      if (event.state.kind === 'ready') {
+        applyCacheLimit(accountId)
+        applyAutoDownload(accountId)
+      } else {
+        cacheLimitApplied.delete(accountId)
+        autoDownloadApplied.delete(accountId)
+      }
     }
     // A desktop notification is an OS concern: it never crosses IPC. Any account
     // may raise one — the toast names the account and its click switches first.
@@ -356,6 +396,32 @@ async function bootstrap(): Promise<void> {
   }
 
   /**
+   * 本地锁 (design doc §9.11.3). It is created before the handler table because the
+   * table answers `lock:*`, and it starts locked when the reader left it enabled:
+   * a lock that only engages after a manual press would not cover a restart.
+   */
+  const lockController = createLockController({
+    uiDb: db,
+    publish: (locked) => bus?.publish('evt:lock', { locked }),
+    onLocked: () => {
+      // Every window that shows the account goes away; the shell paints the lock
+      // screen in place, so its own window stays (and comes forward).
+      closeSettingsWindow()
+      closeViewer()
+      closeInstantViewWindow()
+      closeMiniAppWindow()
+      closeReportWindow()
+      const win = mainWindow
+      if (win && !win.isDestroyed()) {
+        if (win.isMinimized()) win.restore()
+        win.show()
+        win.focus()
+      }
+    },
+  })
+  lock = lockController
+
+  /**
    * 多账号: every channel answers for the account the shell shows, so switching
    * accounts rebinds this table to the new client instead of threading an
    * account id through every payload. The switcher's own channels talk to the
@@ -396,6 +462,8 @@ async function bootstrap(): Promise<void> {
       accounts: views.length,
       unread: views.reduce((sum, view) => sum + view.unread, 0),
       activeName: views.find((view) => view.active)?.firstName ?? '',
+      // 角标未读数 is local: the tooltip still counts, only the dot obeys the switch.
+      badge: uiDb ? getBadgeNotifications(uiDb) : true,
     })
   }
   refreshAccounts = publishAccountSummary
@@ -424,6 +492,9 @@ async function bootstrap(): Promise<void> {
          * from its store, so they are delivered like any other state change.
          */
         onSettingsChange: (settings) => bus?.publish('evt:settings', settings),
+        onBadgeChange: publishAccountSummary,
+        applyShortcuts,
+        lock: lockController,
         // The login window's 进入 button: it may be signing in an account that is
         // not the active one (添加账号), so activation happens here, then the shell
         // takes over and the login window goes.
@@ -490,10 +561,13 @@ async function bootstrap(): Promise<void> {
   // The tooltip is built from the account list, which exists before the tray does.
   publishAccountSummary()
 
+  // 快捷键 → 唤出主窗口 / 截图: registered once, before any account signs in. A
+  // stored shortcut another program has taken falls back to the default, then off,
+  // so the settings panel never shows an accelerator that is not listening.
+  startShortcuts()
+
   await manager.startAll()
-  logger.info(
-    `${manager.all().length} account(s) running, active ${manager.activeIdValue()}`,
-  )
+  logger.info(`${manager.all().length} account(s) running, active ${manager.activeIdValue()}`)
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) openLoginWindow()
@@ -521,6 +595,145 @@ function applyCacheLimit(accountId: number): void {
       error instanceof Error ? error.message : String(error),
     )
   })
+}
+
+/**
+ * 自动下载, replayed once per account per signed-in session. TDLib has no readable
+ * "current preset", so the local choice in `ui.db` is the only source; writing it
+ * at every `ready` keeps a second device's change from being the value in force.
+ * An install that never touched the group has no stored keys and is left alone.
+ */
+function applyAutoDownload(accountId: number): void {
+  if (autoDownloadApplied.has(accountId) || !uiDb) return
+  if (!hasAutoDownloadSettings(uiDb)) return
+  const runtime = accounts?.find(accountId)
+  if (!runtime) return
+  autoDownloadApplied.add(accountId)
+  const state = getAutoDownload(uiDb)
+  void runtime.adapter.setAutoDownload(state).catch((error: unknown) => {
+    autoDownloadApplied.delete(accountId)
+    logger.warn(
+      `auto-download not applied to account ${accountId}:`,
+      error instanceof Error ? error.message : String(error),
+    )
+  })
+}
+
+/** 唤出主窗口: raise the shell, or the login window while signed out. */
+function summonApp(): void {
+  const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : getLoginWindow()
+  if (!win || win.isDestroyed()) {
+    openLoginWindow()
+    return
+  }
+  raiseShellAboveViewer(win)
+  if (mainWindow === win) showViewerWithShell()
+}
+
+/**
+ * 截图: freeze the display under the pointer, leaving the app itself out of the
+ * picture. WeChat hides its own windows first for the same reason; the wait is the
+ * one frame DWM needs to paint the desktop without them, and the windows come back
+ * behind the overlay either way.
+ */
+async function captureScreen(): Promise<void> {
+  if (!uiDb || lock?.isLocked()) return
+  const saveDir = getDownloadPath(uiDb) ?? app.getPath('pictures')
+  const hidden = BrowserWindow.getAllWindows().filter((win) => win.isVisible())
+  for (const win of hidden) win.hide()
+  if (hidden.length > 0) await new Promise((resolve) => setTimeout(resolve, 120))
+  try {
+    await startScreenshot({ saveDir })
+  } catch (error) {
+    logger.warn(
+      'screenshot failed:',
+      error instanceof Error ? error.message : String(error),
+    )
+  } finally {
+    for (const win of hidden) {
+      if (win.isDestroyed()) continue
+      // The overlay is on top; showing the shell behind it is what makes the
+      // capture feel like it did not close the app.
+      win.showInactive()
+    }
+  }
+}
+
+/** The action one accelerator runs. */
+function shortcutAction(kind: keyof ShortcutsState): () => void {
+  return kind === 'summon' ? summonApp : () => void captureScreen()
+}
+
+function registerShortcut(kind: keyof ShortcutsState, accelerator: string): boolean {
+  try {
+    return globalShortcut.register(accelerator, shortcutAction(kind))
+  } catch {
+    return false
+  }
+}
+
+/**
+ * 快捷键 (design doc §9.11.3): registers the pair and answers by throwing when
+ * another program owns one of them. Both previous accelerators are restored on
+ * failure, so a rejected change never leaves the app with half of a working pair —
+ * or with a screenshot key that collides with 唤出主窗口.
+ */
+function applyShortcuts(next: ShortcutsState): void {
+  if (next.summon && next.summon === next.screenshot) {
+    throw new AppError('invalid_payload', '两个快捷键不能相同')
+  }
+  const previous = shortcuts
+  const release = (state: ShortcutsState): void => {
+    if (state.summon) globalShortcut.unregister(state.summon)
+    if (state.screenshot) globalShortcut.unregister(state.screenshot)
+  }
+  release(previous)
+  for (const kind of ['summon', 'screenshot'] as const) {
+    const accelerator = next[kind]
+    if (!accelerator) continue
+    if (registerShortcut(kind, accelerator)) continue
+    release(next)
+    for (const restore of ['summon', 'screenshot'] as const) {
+      const old = previous[restore]
+      if (old) registerShortcut(restore, old)
+    }
+    throw new AppError(
+      'invalid_payload',
+      kind === 'summon'
+        ? '这个快捷键已被其他程序占用，唤出主窗口没有改变'
+        : '这个快捷键已被其他程序占用，截图没有改变',
+    )
+  }
+  shortcuts = next
+}
+
+/**
+ * Startup registration: each stored accelerator, then its default, then off. The
+ * settings panel must never show a shortcut that is not actually listening.
+ */
+function startShortcuts(): void {
+  if (!uiDb) return
+  shortcuts = { summon: null, screenshot: null }
+  for (const kind of ['summon', 'screenshot'] as const) {
+    const desired = kind === 'summon' ? getSummonShortcut(uiDb) : getScreenshotShortcut(uiDb)
+    const fallback =
+      kind === 'summon' ? DEFAULT_SUMMON_SHORTCUT : DEFAULT_SCREENSHOT_SHORTCUT
+    const other = kind === 'summon' ? shortcuts.screenshot : shortcuts.summon
+    let registered: string | null = null
+    for (const candidate of [desired, fallback]) {
+      if (!candidate || candidate === other) continue
+      if (registerShortcut(kind, candidate)) {
+        registered = candidate
+        break
+      }
+    }
+    shortcuts = { ...shortcuts, [kind]: registered }
+    if (kind === 'summon') setSummonShortcut(uiDb, registered)
+    else setScreenshotShortcut(uiDb, registered)
+    if (registered !== desired) {
+      logger.warn(`${kind} shortcut fell back to ${registered ?? 'off'}`)
+    }
+  }
 }
 
 /**
@@ -665,7 +878,9 @@ function syncWindowsToAuth(state: AuthState): void {
      * restored at startup stops on the profile step (`login:enter` opens the
      * shell). `authInteracted` is what tells the two apart.
      */
-    if (authInteracted) showMainWindow(storedTheme(uiDb), 'immediate')
+    // Only create the shell; an already open shell must not be raised over the
+    // settings window that caused the event (编辑资料 writes the auth snapshot).
+    if (authInteracted && !mainWindow) showMainWindow(storedTheme(uiDb), 'immediate')
     return
   }
   if (!mainWindow) return
@@ -709,6 +924,10 @@ app.on('before-quit', () => {
   unregisterIpc()
   notifications?.dispose()
   notifications = null
+  globalShortcut.unregisterAll()
+  shortcuts = { summon: null, screenshot: null }
+  lock?.dispose()
+  lock = null
   destroyTray()
   proxyController?.stop()
   proxyController = null

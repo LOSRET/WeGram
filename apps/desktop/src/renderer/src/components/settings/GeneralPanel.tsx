@@ -61,7 +61,7 @@ export function GeneralPanel({ settings, onChange }: GeneralPanelProps) {
             onChange={(next) => onChange({ themePreference: next })}
           />
         </SettingsRow>
-        <SettingsRow label="消息字号" description="聊天里正文的文字大小">
+        <SettingsRow label="消息字号">
           <SettingsSelect
             label="消息字号"
             value={settings.messageTextSize}
@@ -72,7 +72,7 @@ export function GeneralPanel({ settings, onChange }: GeneralPanelProps) {
       </SettingsGroup>
 
       <SettingsGroup title="窗口">
-        <SettingsRow label="关闭主窗口" description="点主窗口的 × 时做什么">
+        <SettingsRow label="关闭主窗口">
           <SettingsSelect
             label="关闭主窗口"
             value={settings.closeBehavior}
@@ -85,7 +85,7 @@ export function GeneralPanel({ settings, onChange }: GeneralPanelProps) {
       <SettingsGroup title="启动">
         <SettingsRow
           label="开机自启"
-          description={settings.canLaunchAtLogin ? '登录 Windows 后自动启动 WeGram' : '仅安装版可用'}
+          description={settings.canLaunchAtLogin ? undefined : '仅安装版可用'}
         >
           <Switch
             label="开机自启"
@@ -97,7 +97,7 @@ export function GeneralPanel({ settings, onChange }: GeneralPanelProps) {
       </SettingsGroup>
 
       <SettingsGroup title="消息">
-        <SettingsRow label="发送消息" description="Shift+Enter 始终换行">
+        <SettingsRow label="发送消息">
           <SettingsSelect
             label="发送消息"
             value={settings.sendKey}

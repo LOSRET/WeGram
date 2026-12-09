@@ -104,6 +104,12 @@ export const eventChannels = [
    */
   'evt:proxy',
   /**
+   * 本地锁 (design doc §9.11.3): the shell is now behind its lock screen, or the
+   * PIN was accepted. Global — a lock covers every window of this installation,
+   * not one account's stream.
+   */
+  'evt:lock',
+  /**
    * 多账号: the account list changed in a way the switcher draws — an account was
    * added, removed, logged out, activated, or its unread total moved. The shell
    * repaints the switcher from it; no other channel carries account metadata.
@@ -200,6 +206,7 @@ export const eventSchemas = {
   'evt:miniappMenu': globalEnvelope(miniAppMenuSchema),
   'evt:error': globalEnvelope(appErrorSchema),
   'evt:proxy': globalEnvelope(proxyStateSchema),
+  'evt:lock': globalEnvelope(z.object({ locked: z.boolean() })),
   'evt:accounts': globalEnvelope(z.object({ accounts: accountListSchema })),
 } satisfies Record<EventChannel, z.ZodType>
 

@@ -1,4 +1,10 @@
-import type { CustomEmojiSticker, Sticker, StickerSet, StickerSetSummary } from '@wegram/protocol'
+import type {
+  CustomEmojiSticker,
+  InstalledStickerSet,
+  Sticker,
+  StickerSet,
+  StickerSetSummary,
+} from '@wegram/protocol'
 
 import type { TdObject } from './client'
 import { asArray } from './json'
@@ -21,6 +27,31 @@ export async function listStickerSets(deps: StickerDeps): Promise<StickerSetSumm
     return {
       id: String(set.id),
       title: set.title ?? '',
+      ...(cover ? { thumbnail: cover } : {}),
+    }
+  })
+}
+
+/**
+ * 贴纸管理 (设置 → 数据与存储): the installed sets as rows with their sticker count,
+ * so a pack can be removed without opening it. `listStickerSets` stays the
+ * picker's smaller tab list; this one carries what a management list needs.
+ */
+export async function installedStickerSets(deps: StickerDeps): Promise<InstalledStickerSet[]> {
+  const response = await deps.invoke({
+    _: 'getInstalledStickerSets',
+    sticker_type: { _: 'stickerTypeRegular' },
+  })
+  const sets: TdObject[] = asArray(response?.sets)
+  return sets.map((set) => {
+    const cover = setCover(deps.mapper, set, asArray(set?.covers))
+    const size = Number(set.size)
+    return {
+      id: String(set.id),
+      title: set.title ?? '',
+      size: Number.isFinite(size) && size > 0 ? Math.floor(size) : 0,
+      installed: set.is_installed === true,
+      archived: set.is_archived === true,
       ...(cover ? { thumbnail: cover } : {}),
     }
   })

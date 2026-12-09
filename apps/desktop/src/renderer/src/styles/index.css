@@ -47,6 +47,10 @@
 @import './report.css';
 /* 设置: the standalone window (design doc §9.11). */
 @import './settings.css';
+/* 本地锁: the cover over a signed-in account (design doc §9.11.3). */
+@import './lock.css';
+/* 截图: the frozen display and its selection (design doc §9.11.3). */
+@import './screenshot.css';
 @import './viewer.css';
 @import './stickers.css';
 /* After the bubble and comment rules on purpose: a channel post re-shapes both. */

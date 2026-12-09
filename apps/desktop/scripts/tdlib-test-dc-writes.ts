@@ -15,6 +15,8 @@
  *   FAIL     the code's fault — a shape or mapping bug.
  *
  * WEGRAM_TEST_KEEP=1 leaves the probe rows behind; otherwise they are deleted.
+ * WEGRAM_TEST_2FA=1 also exercises 设置 / 修改 / 关闭 两步验证 — the probe removes the
+ * password again in a `finally`, and prints it loudly if that ever fails.
  */
 import type { Message } from '@wegram/protocol'
 
@@ -266,6 +268,9 @@ async function main(): Promise<void> {
       // book, so the note path only exists once the person was added — which is
       // also why the card gates its 备注 row on `isContact`.
       const before = await adapter.userProfile(peerId)
+      // A bot is not a person: TDLib refuses to put one in the address book, and
+      // the test DC's only private chat can well be spambot.
+      if (before.bot) limited('the available peer is a bot; bots cannot be contacts', false)
       if (!before.isContact) await adapter.setUserContact(peerId, true)
       try {
         const note = `WeGram note ${Date.now()}`
@@ -284,6 +289,8 @@ async function main(): Promise<void> {
     await check('contacts', async () => {
       if (peerId === null) limited('the account has no second user to add')
       const before = await adapter.userProfile(peerId)
+      // See setUserNote: a bot has no address-book entry to add or remove.
+      if (before.bot) limited('the available peer is a bot; bots cannot be contacts', false)
       const removed = await adapter.setUserContact(peerId, false)
       if (removed.isContact) throw new Error('removeContacts left is_contact true')
       const added = await adapter.setUserContact(peerId, true)
@@ -516,6 +523,243 @@ async function main(): Promise<void> {
         throw new Error(`chat ${chat.id} is still in the list after deleteChatHistory`)
       }
       return `deleteChatHistory removed ${chat.id} and its history`
+    })
+
+    // ---- 隐私与安全 + 登录设备 (B4) ----------------------------------------
+    await check('sessions', async () => {
+      const state = await adapter.activeSessions()
+      const current = state.sessions.filter((session) => session.current)
+      if (current.length !== 1) {
+        throw new Error(`expected exactly one current session, got ${current.length}`)
+      }
+      if (state.inactiveTtlDays <= 0) {
+        throw new Error('inactive_session_ttl_days was not mapped')
+      }
+      return `${state.sessions.length} session(s), current ${current[0]?.name ?? '?'}, ttl ${state.inactiveTtlDays}d`
+    })
+
+    await check('privacy', async () => {
+      const before = await adapter.privacyState()
+      if (before.lastSeen === 'custom') {
+        limited('this account has a custom last-seen rule; the write was skipped to keep it', true)
+      }
+      const target = before.lastSeen === 'everyone' ? 'nobody' : 'everyone'
+      const written = await adapter.setPrivacy('lastSeen', target)
+      if (written !== target) throw new Error(`setPrivacy answered ${written}, wanted ${target}`)
+      const read = (await adapter.privacyState()).lastSeen
+      if (read !== target) throw new Error(`privacyState read ${read} after writing ${target}`)
+      const restored = await adapter.setPrivacy('lastSeen', before.lastSeen)
+      if (restored !== before.lastSeen) {
+        throw new Error(`could not restore last-seen to ${before.lastSeen} (got ${restored})`)
+      }
+      return `last-seen ${before.lastSeen} -> ${target} -> ${before.lastSeen}`
+    })
+
+    await check('blockedList', async () => {
+      const list = await adapter.blockedSenders({ limit: 10 })
+      const malformed = list.senders.find(
+        (sender) => !sender.title || (sender.kind !== 'user' && sender.kind !== 'chat'),
+      )
+      if (malformed)
+        throw new Error(`a malformed blocked sender came back: ${JSON.stringify(malformed)}`)
+      return `${list.total} blocked, ${list.senders.length} on the first page`
+    })
+
+    // ---- 编辑资料 / 两步验证 / 贴纸管理 (C batch, 2026-12-09) -----------------
+    await check('profile', async () => {
+      const before = await adapter.profile()
+      const stamp = Date.now().toString(36)
+      const probeName = `${before.firstName.slice(0, 56)} ${stamp}`.trim().slice(0, 64)
+      const probeUsername = `wegram_probe_${stamp}`.slice(0, 32)
+      const marker = `WeGram bio ${stamp}`
+      const restore = async (): Promise<void> => {
+        await adapter.updateProfile({
+          firstName: before.firstName,
+          lastName: before.lastName,
+          username: before.username,
+          bio: before.bio,
+        })
+      }
+      try {
+        const written = await adapter.updateProfile({
+          firstName: probeName,
+          lastName: before.lastName,
+          username: probeUsername,
+          bio: marker,
+        })
+        if (written.firstName !== probeName) {
+          throw new Error(`name read back ${JSON.stringify(written.firstName)}`)
+        }
+        if (written.username !== probeUsername) {
+          throw new Error(`username read back ${JSON.stringify(written.username)}`)
+        }
+        if (written.bio !== marker) {
+          throw new Error(`bio read back ${JSON.stringify(written.bio)}`)
+        }
+        await restore()
+        const back = await adapter.profile()
+        if (
+          back.firstName !== before.firstName ||
+          back.username !== before.username ||
+          back.bio !== before.bio
+        ) {
+          throw new Error(`restore read back ${JSON.stringify(back)}`)
+        }
+        return `name / @username / bio round trip on ${before.firstName}`
+      } finally {
+        // A failed write half may still have changed one field; put it back.
+        await restore().catch(() => undefined)
+      }
+    })
+
+    await check('profilePhoto', async () => {
+      const photoIds = async (): Promise<string[]> => {
+        const answer: unknown = await adapter.rawInvoke({
+          _: 'getUserProfilePhotos',
+          user_id: me.id,
+          offset: 0,
+          limit: 100,
+        })
+        const record =
+          typeof answer === 'object' && answer !== null
+            ? (answer as Record<string, unknown>)
+            : {}
+        const photos = Array.isArray(record['photos']) ? record['photos'] : []
+        return photos.flatMap((photo) => {
+          if (typeof photo !== 'object' || photo === null) return []
+          const id = (photo as Record<string, unknown>)['id']
+          return typeof id === 'string' || typeof id === 'number' ? [String(id)] : []
+        })
+      }
+      const before = await photoIds()
+      const added: string[] = []
+      const drop = async (id: string): Promise<void> => {
+        await adapter.rawInvoke({ _: 'deleteProfilePhoto', profile_photo_id: id })
+      }
+      try {
+        await adapter.setProfilePhoto('scripts/fixtures/profile-probe.jpg')
+        const after = await photoIds()
+        added.push(...after.filter((id) => !before.includes(id)))
+        if (added.length === 0) throw new Error('setProfilePhoto stored no new profile photo')
+        for (const id of added) await drop(id)
+        const final = await photoIds()
+        const left = added.filter((id) => final.includes(id))
+        if (left.length > 0) throw new Error(`deleteProfilePhoto left ${left.join(', ')}`)
+        return `uploaded and deleted ${added.length} profile photo(s)`
+      } finally {
+        for (const id of added) await drop(id).catch(() => undefined)
+      }
+    })
+
+    if (process.env['WEGRAM_TEST_2FA'] === '1') {
+      await check('password', async () => {
+        const before = await adapter.passwordState()
+        if (before.hasPassword) {
+          limited('this account already has a 2-step password; the probe will not touch it', true)
+        }
+        const stamp = Date.now().toString(36)
+        const first = `WeGram-${stamp}-a`
+        const second = `WeGram-${stamp}-b`
+        // Whatever password the account is left with, so the finally can remove it.
+        let known: string | null = null
+        try {
+          const set = await adapter.setPassword({ newPassword: first, hint: 'wegram probe' })
+          known = first
+          if (!set.hasPassword) throw new Error('setPassword left has_password false')
+          if (set.hint !== 'wegram probe') {
+            throw new Error(`hint read back ${JSON.stringify(set.hint)}`)
+          }
+          let wrong = ''
+          try {
+            await adapter.setPassword({ currentPassword: 'not-the-password', newPassword: second })
+          } catch (error) {
+            wrong = errorText(error)
+          }
+          if (!wrong.includes('当前密码不正确')) {
+            throw new Error(`a wrong current password surfaced as ${JSON.stringify(wrong)}`)
+          }
+          const changed = await adapter.setPassword({
+            currentPassword: first,
+            newPassword: second,
+            hint: 'wegram probe 2',
+          })
+          known = second
+          if (!changed.hasPassword || changed.hint !== 'wegram probe 2') {
+            throw new Error(`change read back ${JSON.stringify(changed)}`)
+          }
+          const removed = await adapter.setPassword({ currentPassword: second, newPassword: '' })
+          known = null
+          if (removed.hasPassword) throw new Error('removing 2FA left has_password true')
+          return 'set -> wrong current refused -> changed -> removed'
+        } finally {
+          if (known !== null) {
+            try {
+              await adapter.setPassword({ currentPassword: known, newPassword: '' })
+            } catch (error) {
+              console.error(`  !! 2FA is still on with password "${known}": ${errorText(error)}`)
+            }
+          }
+        }
+      })
+    } else {
+      record(
+        'password',
+        'SKIP',
+        'set WEGRAM_TEST_2FA=1 to exercise 设置 / 修改 / 关闭 on this account',
+      )
+    }
+
+    await check('stickers', async () => {
+      const before = await adapter.installedStickerSets()
+      let probeId: string | null = null
+      try {
+        for (const name of ['GreatMinds', 'AnimatedEmojies', 'Cats', 'Animals']) {
+          try {
+            const answer: unknown = await adapter.rawInvoke({
+              _: 'searchStickerSet',
+              name,
+              ignore_cache: true,
+            })
+            const record =
+              typeof answer === 'object' && answer !== null
+                ? (answer as Record<string, unknown>)
+                : {}
+            const raw = record['id']
+            if (typeof raw === 'string' || typeof raw === 'number') {
+              probeId = String(raw)
+              break
+            }
+          } catch {
+            // A name this DC does not have is not a failure of the management path.
+          }
+        }
+        if (probeId === null) limited('no public sticker set is reachable from this DC', true)
+        if (before.some((set) => set.id === probeId)) {
+          limited('the probe set is already installed on this account; left untouched', true)
+        }
+        await adapter.changeStickerSet(probeId, { installed: true })
+        const installed = await adapter.installedStickerSets()
+        const row = installed.find((set) => set.id === probeId)
+        if (!row) throw new Error(`installed set ${probeId} is missing from the installed list`)
+        if (row.size <= 0) throw new Error(`installed set ${probeId} reports ${row.size} stickers`)
+        await adapter.changeStickerSet(probeId, { installed: false })
+        const after = await adapter.installedStickerSets()
+        if (after.some((set) => set.id === probeId)) {
+          throw new Error('removal left the set in the installed list')
+        }
+        return `installed and removed "${row.title}" (${row.size} stickers)`
+      } finally {
+        if (probeId !== null) {
+          try {
+            const list = await adapter.installedStickerSets()
+            if (list.some((set) => set.id === probeId)) {
+              await adapter.changeStickerSet(probeId, { installed: false })
+            }
+          } catch {
+            // Best effort: a leftover installed pack must not fail the cleanup.
+          }
+        }
+      }
     })
 
     // ---- cleanup: the probe rows in Saved Messages ---------------------------

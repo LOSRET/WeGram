@@ -10,6 +10,7 @@ import type {
   InvokeChannel,
   InvokeRequest,
   InvokeResponse,
+  LockAutoMinutes,
   NotificationScope,
   NotificationScopes,
   ProxyConfig,
@@ -17,6 +18,7 @@ import type {
   ProxyState,
   ProxyTestResult,
   ScopeNotificationSettings,
+  SelfProfile,
   StorageState,
   StorageUsage,
   TgBridge,
@@ -50,6 +52,9 @@ import {
 import { handlePreviewSend, type PreviewSendContext } from './sends'
 import { handlePreviewPoll } from './polls'
 import { createPreviewProfileState, handlePreviewProfile, isProfileChannel } from './profile'
+import { handlePreviewDownloads, isDownloadsChannel } from './downloads'
+import { handlePreviewSecurity, isSecurityChannel } from './security'
+import { handlePreviewShortcuts, isShortcutsChannel } from './shortcuts'
 import { handlePreviewUi } from './ui'
 import {
   previewSetViewAsTopics,
@@ -193,6 +198,7 @@ const previewNotificationScopes: NotificationScopes = {
   channel: { muted: false, sound: true, showPreview: true },
 }
 let previewDesktopNotifications = true
+let previewBadgeNotifications = true
 /**
  * 数据与存储 in the preview: the same demo cache the mock adapter serves (both
  * read it from `@wegram/mock-fixtures`), in memory. Clearing only moves these
@@ -202,6 +208,20 @@ let previewDesktopNotifications = true
  */
 let previewStorage: StorageUsage = initialMockStorage()
 let previewCacheLimit: CacheLimit = 'unlimited'
+/**
+ * 编辑资料 / 两步验证 / 本地锁 in the preview: in-memory, like every other fixture
+ * write. The preview has no scrypt to hash a PIN with, so the PIN is compared as
+ * text — it is a demo, and it never leaves this tab.
+ */
+let previewBio = ''
+let previewCloudPassword: string | null = null
+let previewCloudHint = ''
+let previewLockPin: string | null = null
+const previewLock: { enabled: boolean; autoLockMinutes: LockAutoMinutes; locked: boolean } = {
+  enabled: false,
+  autoLockMinutes: 5,
+  locked: false,
+}
 /** The preview has no main process, so its ceiling table lives here. */
 const PREVIEW_LIMIT_BYTES: Record<CacheLimit, number | null> = {
   unlimited: null,
@@ -231,6 +251,31 @@ function isScopeNotificationSettings(value: unknown): value is ScopeNotification
 
 function isNotificationScope(value: unknown): value is NotificationScope {
   return value === 'private' || value === 'group' || value === 'channel'
+}
+
+function previewSelfProfile(): SelfProfile {
+  const me = auth.kind === 'ready' ? auth.me : ME
+  return {
+    firstName: me.firstName,
+    lastName: me.lastName ?? '',
+    username: me.username ?? '',
+    bio: previewBio,
+    ...(me.phone ? { phone: me.phone } : {}),
+    ...(me.avatarUrl ? { avatarUrl: me.avatarUrl } : {}),
+  }
+}
+
+function previewPasswordState() {
+  return {
+    hasPassword: previewCloudPassword !== null,
+    hint: previewCloudHint,
+    hasRecoveryEmail: false,
+    pendingResetDate: 0,
+  }
+}
+
+function previewLockState() {
+  return { ...previewLock }
 }
 
 function previewProxyState(): ProxyState {
@@ -269,8 +314,23 @@ const previewQrStore: PreviewQrStore = {
 async function handle(channel: InvokeChannel, payload: unknown): Promise<unknown> {
   const store = payload as Record<string, any>
 
+  // 隐私与安全 + 登录设备: the shared fake security state (see security.ts).
+  if (isSecurityChannel(channel)) {
+    return handlePreviewSecurity(channel, payload)
+  }
+
+  // 自动下载 / 保存位置 and 快捷键: local preferences, state only (downloads.ts,
+  // shortcuts.ts).
+  if (isDownloadsChannel(channel)) {
+    return handlePreviewDownloads(channel, payload)
+  }
+  if (isShortcutsChannel(channel)) {
+    return handlePreviewShortcuts(channel, payload)
+  }
+
   // 资料卡 and its 举报 writes: one guard, so a channel costs an array entry in
   // `profile.ts` instead of another block in this file.
+
   if (isProfileChannel(channel)) {
     return handlePreviewProfile(
       channel,
@@ -284,6 +344,101 @@ async function handle(channel: InvokeChannel, payload: unknown): Promise<unknown
   switch (channel) {
     case 'app:info':
       return info
+    /** 账号与安全's 编辑资料 / 两步验证, and 隐私与安全's 本地锁. */
+    case 'profile:get':
+      return previewSelfProfile()
+    case 'profile:set': {
+      if (auth.kind !== 'ready') throw { code: 'auth_required', message: 'Not signed in' }
+      const firstName = String(store.firstName ?? '')
+      const lastName = String(store.lastName ?? '')
+      const username = String(store.username ?? '')
+      setAuth({
+        kind: 'ready',
+        me: {
+          id: auth.me.id,
+          firstName,
+          ...(lastName ? { lastName } : {}),
+          ...(username ? { username } : {}),
+          ...(auth.me.phone ? { phone: auth.me.phone } : {}),
+          ...(auth.me.avatarUrl ? { avatarUrl: auth.me.avatarUrl } : {}),
+        },
+      })
+      previewBio = String(store.bio ?? '')
+      return previewSelfProfile()
+    }
+    case 'profile:pickPhoto':
+      // A browser tab cannot open a native file dialog on the app's behalf.
+      return { profile: null }
+    case 'password:get':
+      return previewPasswordState()
+    case 'password:set': {
+      if (previewCloudPassword !== null && store.currentPassword !== previewCloudPassword) {
+        throw { code: 'invalid_payload', message: '当前密码不正确' }
+      }
+      const next = String(store.newPassword ?? '')
+      if (next === '') {
+        previewCloudPassword = null
+        previewCloudHint = ''
+      } else {
+        previewCloudPassword = next
+        previewCloudHint = String(store.hint ?? '')
+      }
+      return previewPasswordState()
+    }
+    case 'lock:get':
+      return previewLockState()
+    case 'lock:set': {
+      const enabled = Boolean(store.enabled)
+      if (!enabled) {
+        if (previewLock.enabled && store.currentPin !== previewLockPin) {
+          throw { code: 'invalid_payload', message: '当前密码不正确' }
+        }
+        previewLockPin = null
+        previewLock.enabled = false
+        previewLock.locked = false
+        emit('evt:lock', { locked: false })
+      } else {
+        const pin = typeof store.pin === 'string' ? store.pin : undefined
+        if (pin !== undefined) {
+          if (previewLock.enabled && store.currentPin !== previewLockPin) {
+            throw { code: 'invalid_payload', message: '当前密码不正确' }
+          }
+          previewLockPin = pin
+        }
+        previewLock.enabled = true
+      }
+      if (typeof store.autoLockMinutes === 'number') {
+        previewLock.autoLockMinutes = store.autoLockMinutes as LockAutoMinutes
+      }
+      return previewLockState()
+    }
+    case 'lock:unlock': {
+      if (!previewLock.enabled || !previewLock.locked) return previewLockState()
+      if (String(store.pin ?? '') !== previewLockPin) {
+        throw { code: 'invalid_payload', message: '密码不正确' }
+      }
+      previewLock.locked = false
+      emit('evt:lock', { locked: false })
+      return previewLockState()
+    }
+    case 'lock:lock':
+      if (previewLock.enabled) {
+        previewLock.locked = true
+        emit('evt:lock', { locked: true })
+      }
+      return previewLockState()
+    /** 关于 → 检查更新: the preview has no network to GitHub, so it never finds one. */
+    case 'update:check':
+      return {
+        currentVersion: info.appVersion,
+        latestVersion: null,
+        available: false,
+        url: null,
+        notes: null,
+        checkedAt: Math.floor(Date.now() / 1000),
+      }
+    case 'update:open':
+      return undefined
     /**
      * 多账号 in the browser preview is one fixture account: the preview fakes a
      * single renderer session and has no client manager to switch between.
@@ -667,6 +822,19 @@ async function handle(channel: InvokeChannel, payload: unknown): Promise<unknown
       )
     case 'stickers:sets':
       return previewStickerSets()
+    case 'stickers:installed': {
+      const installed = previewStickerSets()
+      if (installed.length === 0) return []
+      const count = previewStickerSet().stickers.length
+      return installed.map((set) => ({
+        id: set.id,
+        title: set.title,
+        size: count,
+        installed: true,
+        archived: false,
+        ...(set.thumbnail ? { thumbnail: set.thumbnail } : {}),
+      }))
+    }
     case 'stickers:set':
       return previewStickerSet()
     case 'stickers:changeSet':
@@ -738,9 +906,16 @@ async function handle(channel: InvokeChannel, payload: unknown): Promise<unknown
       preferIpv6 = Boolean(store.preferIpv6)
       return undefined
     case 'notifications:get':
-      return { desktop: previewDesktopNotifications, scopes: previewNotificationScopes }
+      return {
+        desktop: previewDesktopNotifications,
+        badge: previewBadgeNotifications,
+        scopes: previewNotificationScopes,
+      }
     case 'notifications:setDesktop':
       previewDesktopNotifications = Boolean(store.desktop)
+      return undefined
+    case 'notifications:setBadge':
+      previewBadgeNotifications = Boolean(store.badge)
       return undefined
     case 'notifications:setScope': {
       const scope: unknown = store.scope

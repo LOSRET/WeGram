@@ -14,6 +14,7 @@ import { MiniAppMenu } from '@renderer/screens/MiniAppMenu'
 import { MiniAppWindow } from '@renderer/screens/MiniAppWindow'
 import { QrWindow } from '@renderer/screens/QrWindow'
 import { ReportWindow } from '@renderer/screens/ReportWindow'
+import { ScreenshotOverlay } from '@renderer/screens/ScreenshotOverlay'
 import { SettingsWindow } from '@renderer/screens/SettingsWindow'
 
 // Browser preview (pnpm web): no preload script exists, so install a mock bridge.
@@ -45,6 +46,8 @@ createRoot(container).render(
         <ReportWindow />
       ) : route.startsWith('#instantview') ? (
         <InstantViewWindow />
+      ) : route.startsWith('#screenshot') ? (
+        <ScreenshotOverlay />
       ) : route.startsWith('#settings') ? (
         <SettingsWindow />
       ) : route.startsWith('#miniappmenu') ? (

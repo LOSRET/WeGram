@@ -41,10 +41,12 @@ export const notificationScopesSchema = z.object({
 })
 export type NotificationScopes = z.infer<typeof notificationScopesSchema>
 
-/** What 消息通知 reads: the local desktop switch plus the account's scope defaults. */
+/** What 消息通知 reads: the local switches plus the account's scope defaults. */
 export const notificationsStateSchema = z.object({
   /** 桌面通知: this installation shows OS toasts at all. Local (`ui.db`). */
   desktop: z.boolean(),
+  /** 角标未读数: the tray icon's red dot. Local, and independent of toasts. */
+  badge: z.boolean(),
   scopes: notificationScopesSchema,
 })
 export type NotificationsState = z.infer<typeof notificationsStateSchema>
@@ -61,6 +63,7 @@ export const notificationInvokeChannels = [
   'notifications:get',
   'notifications:setScope',
   'notifications:setDesktop',
+  'notifications:setBadge',
 ] as const
 
 export const notificationInvokeSchemas = {
@@ -74,6 +77,10 @@ export const notificationInvokeSchemas = {
   },
   'notifications:setDesktop': {
     request: z.object({ desktop: z.boolean() }),
+    response: z.void(),
+  },
+  'notifications:setBadge': {
+    request: z.object({ badge: z.boolean() }),
     response: z.void(),
   },
 }

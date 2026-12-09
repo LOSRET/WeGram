@@ -34,6 +34,10 @@ Pure rules that both fakes must answer identically:
 - `forward.ts` — `forwardedOrigin`: the 转发来源 a fake's forward copy carries (the
   original's own origin when it has one, else the sender), so the demo's forwards do
   not look like the sender wrote them.
+- `security.ts` — the fake session's 隐私与安全 state: the six presets (自定义 is a
+  read-only answer), the block list (unblock a person or a chat), and 登录设备's rows
+  (`createFakeSecurity`). Both fakes bind this one state machine; account data is
+  injected, never defined here.
 - `profile.ts` — `REPORT_OPTIONS` / `reportAnswer` (the phased 举报 sheet) and
   `composeProfile` / `pageCommonChats` for the 资料卡 (备注 overrides, a bot is
   never a contact and is the only reportable person; `ProfileSource.isContact`

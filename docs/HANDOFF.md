@@ -86,7 +86,7 @@ pnpm workspace, W1 + W2 + the W3 main body implemented, plus the private-chat P0
 | Comments | 评论 N 条 handle on channel posts, Telegram discussion view panel (paged, anchored, joins to send), the full composer card as its input |
 | 聊天信息 | overlaying 314 px sheet: private/group/channel layouts, member search, rename, pinned announcement, invite QR in its own 360×560 window, clear, leave |
 | Channels | 服务号 bottom card, 加入/申请加入 for an unjoined channel, keyboard switch for admins |
-| Settings | batch A (账号与安全 / 通用 / 网络与代理 / 关于) + batch B's first group 消息通知 (桌面通知 + 私聊/群聊/频道的 免打扰 / 提示音 / 预览); the rest of B and C pending (§9) |
+| Settings | all eight groups, no placeholder rows left: 账号与安全 (identity, 编辑资料, 两步验证, 登录设备, 退出登录) / 通用 / 消息通知 (桌面通知, 角标未读数, three scopes) / 快捷键 (唤出主窗口, 截图, 恢复默认) / 数据与存储 (per-type cache, 缓存上限, 清理缓存, 自动下载, 保存位置, 贴纸管理) / 网络与代理 / 隐私与安全 (six privacy presets, 黑名单, 本地锁) / 关于 (版本, 检查更新, 开源组件); batch C closed 2026-12-09 §9.11.3 of the design doc |
 | Private chat P0/P1 | send failure + 重试, outgoing typing, online/last-seen, delete chat / mark unread, notifications + tray, voice notes (recorded in-renderer, OGG/Opus muxed in-repo), albums (**mixed photos + videos**), **video messages (MP4/MOV metadata read locally)**, **取消上传 for a pending send**, **转发来源 on received forwards**, **聊天文件 tabs in 查找聊天内容**, pinned bar, speech-to-text, reactions (display only), block/report, profile card with 备注 + 共同群聊, caption edit, add/remove contact |
 | 机器人 | inline-keyboard callbacks end to end (`bots:callback` → `getCallbackQueryAnswer`; answer as toast / alert dialog / URL), the composer's `/` command list (`bots:commands`, lazily asked) and its 小程序 button when the bot's menu is a Web App, clickable `botCommand` entities that send the command, the custom reply keyboard with its removal, 强制回复 (the row is offered as the reply target), the bot's profile card (简介 / commands / menu button), inline bots (`@bot query` → `bots:inlineQuery` / `bots:inlineSend`, a result panel above the input), 添加成员 (`chats:addMember` → `addChatMembers`), which is how a bot joins a group, and the first-open screen (empty bot chat → `botInfo.description` + 开始 → ordinary `/start` send, including a validated one-shot deep-link payload); the fixture bot (`@wegram_helper`) serves all of it in the mock/preview |
 | Mini Apps | Telegram Web Apps open in their own frameless 560×780 window (`#miniapp`): a 48 px bot-name strip (⋯ native menu: 重载页面 / 使用条款 / 隐私政策 / 举报; ×), a sandboxed `WebContentsView` below it, and a preload that exposes only `TelegramWebviewProxy`. Entry points: the composer's 小程序 button beside 语音转文字, reply-keyboard Web App keys, inline-keyboard Web App buttons, the bot profile's 菜单, and `t.me/<bot>/<app>` links. The signed URL (TDLib `getWebAppUrl` / `openWebApp` / `getWebAppLinkUrl`) never leaves main; `closeWebApp` releases a launch, `sendWebAppData` carries `WebApp.sendData`, and 举报 re-enters the shell's report sheet (`evt:report`). A real ExViewer signed URL now renders and routes inside the guest (2026-11-26). Native Main/Secondary/Back/Settings controls, CloudStorage through TDLib custom requests, and Windows Hello with DPAPI-sealed per-user/bot tokens are implemented; the button/storage bridge is mock/CDP-verified and Windows Hello authorization + authentication passed on this machine. The mock uses an offline `data:` page; the browser preview cannot open the window and says so. Design doc §9.4.1 |
@@ -1729,6 +1729,18 @@ sign to merge them.
      errors on purpose, so nothing observable proves the peer saw the indicator.
    - `recognizeSpeech`: proven once, then the server refused the same clip (`TRANSCRIPTION_
      FAILED`); the failure mapping itself is proven by those runs.
+   **设置 C 批 closed on the test DC 2026-12-09**: the same script now also drives
+   编辑资料 (`setName` / `setUsername` / `setBio` round trip), 更换头像 (upload through
+   `inputChatPhotoStatic`, list via `getUserProfilePhotos`, delete), 两步验证 (set →
+   wrong current password refused → change → remove; opt in with `WEGRAM_TEST_2FA=1`,
+   the probe removes the password in a `finally`), 贴纸管理 (search a public set,
+   install, read it in `stickers:installed`, remove) and 登录设备 / 隐私六项 / 黑名单 —
+   all PASS. The run found one real mapping bug: TDLib normalises
+   `userPrivacySettingRuleRestrictAll` to an **empty rules list** ("if no rule matches,
+   the action is not allowed"), and `privacyPresetOf([])` called that 自定义 — so picking
+   没有人 immediately repainted as 自定义. It now reads 没有人 (pinned by
+   `map/security.test.ts`). `setUserNote` / `addContact` now SKIP when the only peer is
+   a bot: a bot has no address-book entry, so that is a fixture limit, not a defect.
 2. **The TDLib QR login with a real phone** — link mapping, encoding, QR-first UI and the
    phone fallback are mock-verified; the `requestQrCodeAuthentication` → scan → ready / 2FA
    chain and `auth:reset`'s rebuild need one real scan (design doc §14).
@@ -1739,9 +1751,10 @@ sign to merge them.
    skipped, SmartScreen will complain), auto-update (no `publish` config, no
    `electron-updater`), the sandboxed launch on a clean machine, and the inlined-credentials
    path end to end (v0.1.0 predates it and still boots the mock).
-5. **Settings batch A against a real account**: profile photo, @username, 退出登录; and
-   `nativeTheme.on('updated')` with the OS theme actually switching; `pingProxy` against a
-   real proxy instead of the mock's fixed 3 ms.
+5. **Settings batch A against a real account**: 退出登录 and the OS theme switch
+   (`nativeTheme.on('updated')`); `pingProxy` against a real proxy instead of the mock's
+   fixed 3 ms. Profile photo and @username are no longer open — the C-batch test-DC probe
+   writes and restores both (see item 1).
 6. **The real-account pass for a 5 000-message-deep anchor** (the load-around path is
    unit-tested only) and the 群二维码 window in its real Electron form.
 7. **A real microphone** for voice notes (only the fake device was measured), and Electron 45's
@@ -1759,7 +1772,7 @@ sign to merge them.
 |---|---|---|
 | 1 | Search-face virtualisation | The conversation list is virtualised (2026-11-18) and, since 2026-11-23, pages on approach and prefetches the visible window's photos — measured on this account: 321 chats, 100/100/100/21 with no overlap. What is left is the search face: conversation hits and message hits still `.map` their page instead of virtualising it (they are paged, so the count is bounded — mechanical, not urgent) |
 | 2 | Reactions picker | display is done; WeChat has no reactions, so it needs the owner's sign-off (§9.3) |
-| 3 | Settings batches B and C | **B1 消息通知 landed 2026-11-23** (desktop switch + three scopes), **B2 通用补全 landed the same day** (消息字号 four steps through `data-msg-size` / `--wx-msg-scale`; 开机自启 read from and written to the OS login item, packaged builds only), **B3 数据与存储 landed 2026-11-25** (存储空间 from the exact `getStorageStatistics`, split into 图片/视频/贴纸和表情符号/GIF/其他媒体; 缓存上限 in `ui.db` enforced on change + once per `ready`; per-type 清理缓存 through `optimizeStorage.file_types`; `evt:mediaCleared` drops the shell's cached `wx-media://` URLs). B still open: six 隐私 rules + 黑名单, 登录设备, 自动下载, 角标未读数. C: 两步验证, 本地锁, 全局快捷键, 检查更新, 保存目录, 贴纸管理, 恢复默认. Each adds panels to the same nav table; prefer per-domain channels over growing `settings:set` (消息通知's are `notifications:get` / `setScope` / `setDesktop` in `packages/protocol/src/notification.ts`, 数据与存储's are `storage:get` / `setLimit` / `clear` in `storage.ts`) |
+| 3 | Settings batches B and C | **B1 消息通知 landed 2026-11-23** (desktop switch + three scopes), **B2 通用补全 landed the same day** (消息字号 four steps through `data-msg-size` / `--wx-msg-scale`; 开机自启 read from and written to the OS login item, packaged builds only), **B3 数据与存储 landed 2026-11-25** (存储空间 from the exact `getStorageStatistics`, split into 图片/视频/贴纸和表情符号/GIF/其他媒体; 缓存上限 in `ui.db` enforced on change + once per `ready`; per-type 清理缓存 through `optimizeStorage.file_types`; `evt:mediaCleared` drops the shell's cached `wx-media://` URLs). **B4 隐私与安全 + 登录设备 landed 2026-12-09** (six `userPrivacySetting*` rules as 所有人/联系人/没有人, a rule set with named exceptions read as 自定义 and left intact; 黑名单 from `getBlockedMessageSenders` with 移出; 登录设备 from `getActiveSessions` with 下线 / 退出所有其他设备 behind a confirm sheet; `tdlib:test-dc:writes` now also probes the session list, a last-seen privacy round trip and the blocked page). **B5 自动下载 + 保存位置 + 角标未读数 landed 2026-12-09** (three network presets in `ui.db`, replayed onto TDLib per signed-in session because TDLib has no readable current preset; the save folder comes from main's picker and seeds every save dialog; the tray dot obeys the badge switch while the tooltip keeps counting). **B is closed.** **C landed 2026-12-09**: 资料编辑 (`profile:*` — name / username / bio via `setName` / `setUsername` / `setBio`, avatar through `inputChatPhotoStatic`), 两步验证 (`password:*`; the password is write-only across IPC), 本地锁 (`lock:*` + `evt:lock`; scrypt hash in `ui.db`, OS idle + lock-screen/suspend, 5-attempt limit), 截图 (`screenshot:*` + a second global shortcut; desktopCapturer preview, canvas crop in the overlay, clipboard + 保存位置), 检查更新 (`update:check` / `update:open` against GitHub Releases), 贴纸管理 (`stickers:installed` in 数据与存储) and 恢复默认 (one `shortcuts:reset` for both accelerators). Each adds panels to the same nav table; prefer per-domain channels over growing `settings:set` (消息通知's are `notifications:get` / `setScope` / `setDesktop` in `packages/protocol/src/notification.ts`, 数据与存储's are `storage:get` / `setLimit` / `clear` in `storage.ts`) |
 | 4 | Private-chat P2 list | translate (`translateText`), scheduled/silent send, draft cloud sync, multi-select forward, location/contact/poll sending, message effects, chat background, screenshot, 收藏 → Saved Messages (the in-chat 聊天文件 tabs landed 2026-11-25; the **global** search filters are still #5) |
 | 5 | Search depth | missing 应用/贴文/图片/视频/音频/链接 filters, 联系人 hits, archived chats (global search still reads `chatListMain`) |
 | 6 | Viewer breadth | no 编辑, no AI block, no 查看原视频, no pin button anywhere |
@@ -2396,3 +2409,66 @@ claim is. Nothing here replaces §1 (state) or §9 (gaps).
   成员甲)——`text()` 多了可选的名字参数,成员格与卡因此同名。
 - 验证:preview 里点过私聊头像(Ada Lovelace 的卡)、群成员头像与成员格(成员2 / 林一,
   添加为联系人)、自己的头像(不弹);`pnpm verify` 全绿。
+
+**2026-12-09 — 设置 B4/B5:隐私与安全、登录设备、自动下载、保存位置、角标、唤出主窗口**
+- 隐私六项走 `getUserPrivacySettingRules` / `setUserPrivacySettingRules`,面板只有 所有人 / 联系人 /
+  没有人;带具名例外的规则集读作 **自定义** 并原样保留,直到用户主动选一个 preset。黑名单走
+  `getBlockedMessageSenders` / `setMessageSenderBlockList`,一条可以是人也可以是会话。登录设备走
+  `getActiveSessions`(1.8.70 的 id 是字符串),下线与「退出所有其他设备」都过确认框,当前会话永不被
+  本机下线。
+- 自动下载: TDLib 只给 `getAutoDownloadSettingsPresets`(模板)和 `setAutoDownloadSettings`,**没有**
+  读回某网络当前档位的接口,所以三档存 `ui.db`(默认 Wi-Fi 高 / 移动中 / 漫游低),改设置先写 TDLib
+  再落盘,每个账号 `ready` 重放一次;从未改过的安装不写。保存位置由主进程的文件夹框选择,存
+  `ui.db`,只作为每个保存框的起始目录。
+- 角标未读数关掉的是托盘图标上的红点,tooltip 仍计数。唤出主窗口先注册再落盘,被占用时报错并保留
+  旧快捷键;启动依次尝试已存值、默认值、关闭。
+- 写路径探针加进 `tdlib:test-dc:writes`:会话列表、最后上线隐私的读→写→读回→还原(自定义则跳过)、
+  黑名单一页的 shape。真实账号在本机没有跑,探针留给有 test-DC 账号时执行。
+
+**2026-12-09 — 设置 C 批收口:资料编辑、两步验证、截图、本地锁、贴纸管理、检查更新**
+- 编辑资料:`setName` / `setUsername` / `setBio` 只写改动过的字段,头像用 `inputChatPhotoStatic`
+  + `inputFileLocal`(TDLib 自己缩放编码)。换头像选中即生效(取消文件框不改);改名后同步更新 main
+  的 auth 快照,shell 标题不用重启。文件路径只存在于主进程。
+- 两步验证:`getPasswordState` / `setPassword`,一个 channel 覆盖设置/修改/关闭(空 `newPassword`
+  即关闭)。密码**只写不读**:响应只有 hasPassword / hint / hasRecoveryEmail / pendingResetDate。
+  恢复邮箱这一批不做(TDLib 要确认码,半套流程更糟)。PASSWORD_HASH_INVALID 映射成「当前密码不正确」。
+- 本地锁:`ui.db` 存 scrypt 加盐哈希(不存 PIN),4–8 位数字,连续 5 次失败锁 30 秒;开启后**每次
+  启动即锁定**,按 `powerMonitor.getSystemIdleTime()` 每 30 秒检查,系统锁屏/休眠立即锁;锁定时关掉
+  设置/查看器/Mini App/举报窗口,`evt:lock` 让 shell 盖上锁屏;会话本身仍在,它不是两步验证的替代。
+- 截图:`Alt+A` → desktopCapturer 抓光标所在显示器 → 全屏无边框覆盖层 → 拖框后**在渲染层 canvas
+  裁剪**(按 `naturalWidth / innerWidth` 换算,125%/150% 不偏)→ 主进程写剪贴板 + 保存位置
+  (`WeGram-YYYYMMDD-HHmmss.png`,`wx` 防同秒覆盖)。截图前隐藏本应用窗口,截完在覆盖层下恢复。
+- 贴纸管理放在**数据与存储**(包就是可清理的媒体):`getInstalledStickerSets` 出标题/张数,移除走既有的
+  `stickers:changeSet`;移除不影响已发出的贴纸消息。没有新开第九组导航——八组是实测契约。
+- 检查更新只读 GitHub Releases 的 latest(12 s 超时,`net.fetch` 走 Chromium 代理栈),semver 比较核心
+  版本与预发布后缀;有新版只给「打开发布页」,不下载不安装。没有 release(404)回答「还没有发布正式版本」。
+- 快捷键的「恢复默认」一次重置两个键;两个键相同或只注册成功一个都会整体回滚。
+
+**2026-12-09 — 设置 C 批在 test DC 上的写路径**
+- `pnpm tdlib:test-dc:writes` 扩到 C 批:编辑资料(名字 / @username / 简介往返)、更换头像
+  (`inputChatPhotoStatic` 上传 → `getUserProfilePhotos` 读到 → `deleteProfilePhoto` 删掉)、
+  两步验证(设置 → 错误当前密码被拒 → 修改 → 关闭;`WEGRAM_TEST_2FA=1` 才跑,清理逻辑在 finally
+  里且失败会把密码大声打出来)、贴纸管理(搜索公开包 → 装 → `stickers:installed` 读到张数 → 移除),
+  加上已有的登录设备 / 隐私六项 / 黑名单。最终 **16 pass / 3 partial / 1 skip / 0 fail**。
+- 这轮抓到一个真 bug:隐私规则的空列表。TDLib 文档写明「没有规则匹配即不允许」,test DC 也把
+  `RestrictAll` 规范化成 `rules: []`;而 `privacyPresetOf([])` 返回了 `custom`,于是选完
+  「没有人」面板立刻显示「自定义」。已改为 `nobody`,并加进 `map/security.test.ts`;复跑后
+  `privacy` 检查是 `nobody -> everyone -> nobody`。
+- `setUserNote` / `addContact` 第一次跑时 `peer` 是 spambot,`addContact` 没有把机器人加进
+  通讯录,两项因此 FAIL;机器人本来就没有通讯录条目,这是 fixture 限制不是缺陷。脚本加了守卫
+  (机器人 → SKIP),第二次运行的 `peer` 是 777000,两项都 PASS。
+- 运行环境:test DC 在这台机器上**必须走代理**(`TDLIB_PROXY=http://127.0.0.1:7890`);不设代理
+  时连接会 online → connecting 抖动,`tdlib:test-dc` 的读取检查会超时。
+- 验证:`pnpm verify` 全绿(新增 14 个纯测试:scrypt 哈希、自动锁定缺省值、截图文件名、semver 比较)。mock Electron
+  里走过:编辑资料改名与简介、两步验证设置/关闭、本地锁开启/启动即锁定/解锁/关闭、截图选区与保存
+  (剪贴板与 `Pictures` 都验过)、快捷键改键与全局触发、恢复默认、贴纸包移除、检查更新。
+- 这轮实机走查抓出三件事,都已修:
+  1. `stickers:changeSet` **一直没有 handler**(贴纸包盒子的移除/添加早就不可用),渲染层拿到的是
+     「No handler registered」。`IpcHandlerMap` 原来把所有 channel 写成可选,所以类型检查放过了它;
+     现在改成**必填**,并补上 handler——以后再缺一个就是编译错误,而不是运行时才发现。
+  2. 保存编辑资料会把 shell 抢到前台(资料写入触发 `evt:auth`,而 `syncWindowsToAuth` 对已存在的
+     shell 也调用 `showMainWindow`)。现在只在 shell 还不存在时创建,设置窗保持在最上面。
+  3. 本地锁首次开启时「自动锁定」显示「不自动锁定」:缺省行被 `Number(null)` 读成 0。现在缺省回落到
+     5 分钟,并且内置锁在**重启后直接是锁定状态**(实测过)。
+- 检查更新在本机返回 GitHub 的 403(未认证 API 限流),面板现在把 403/429 说成「检查更新太频繁,
+  请稍后再试」,而不是一个原始 HTTP 码。

@@ -1,8 +1,19 @@
 import { copyFile, rm, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 
-import { AppError, RECENT_EMOJI_LIMIT } from '@wegram/protocol'
-import type { AppInfo, ConnectionState, MessageTextSize, SendKey } from '@wegram/protocol'
+import {
+  AppError,
+  DEFAULT_SCREENSHOT_SHORTCUT,
+  DEFAULT_SUMMON_SHORTCUT,
+  RECENT_EMOJI_LIMIT,
+} from '@wegram/protocol'
+import type {
+  AppInfo,
+  ConnectionState,
+  MessageTextSize,
+  SendKey,
+  ShortcutsState,
+} from '@wegram/protocol'
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, nativeImage, shell } from 'electron'
 
 import { FIRST_ACCOUNT_ID } from '../accounts/ids'
@@ -43,18 +54,31 @@ import {
   viewerState,
 } from '../viewer'
 import { closeSettingsWindow, openSettingsWindow } from '../settings-window'
+import { closeScreenshot, saveScreenshot, screenshotState } from '../screenshot'
+import { checkForUpdate, openReleasePage } from '../update'
+import type { LockController } from '../lock-controller'
 import { cacheLimitBytes } from '../storage-usage'
 import {
+  getAutoDownload,
+  getBadgeNotifications,
   getCacheLimit,
   getCloseBehavior,
   getDesktopNotifications,
+  getDownloadPath,
   getMessageTextSize,
+  getScreenshotShortcut,
   getSendKey,
+  getSummonShortcut,
+  setAutoDownloadPreset,
+  setBadgeNotifications,
   setCacheLimit,
   setCloseBehavior,
   setDesktopNotifications,
+  setDownloadPath,
   setMessageTextSize,
+  setScreenshotShortcut,
   setSendKey,
+  setSummonShortcut,
 } from '../store/prefs'
 import { resolveTheme, storedTheme, themePreference } from '../windows'
 import type { IpcHandlerMap } from './router'
@@ -91,6 +115,17 @@ export interface HandlerDeps {
    * the change applies to the open transcript without a restart.
    */
   onSettingsChange?: (settings: { sendKey: SendKey; messageTextSize: MessageTextSize }) => void
+  /** 角标未读数 changed: repaint the tray summary (the dot is drawn in main). */
+  onBadgeChange?: () => void
+  /**
+   * 快捷键 → 唤出主窗口 / 截图. Registers both accelerators through Electron's
+   * globalShortcut as one step and throws when another program owns one of them;
+   * the handler persists only after this returned, so a rejected change leaves the
+   * old pair working.
+   */
+  applyShortcuts: (next: ShortcutsState) => void
+  /** 本地锁: the live lock state, its writes and the unlock attempt limit. */
+  lock: LockController
   /**
    * Opens the shell window and dismisses the login window. Called by the login
    * window's 进入 button; the caller guards that authorization finished.
@@ -140,6 +175,9 @@ export function createHandlers({
   connection,
   onThemeChange,
   onSettingsChange,
+  onBadgeChange,
+  applyShortcuts,
+  lock,
   onLoginEnter,
   onAuthInteraction,
   onLocate,
@@ -153,6 +191,8 @@ export function createHandlers({
    * directory the single-account build wrote (main/accounts/ids.ts).
    */
   const uiAccount = FIRST_ACCOUNT_ID
+  /** 自动下载 + 保存位置, read from `ui.db` on every call (no cache to go stale). */
+  const downloadsState = () => ({ auto: getAutoDownload(uiDb), savePath: getDownloadPath(uiDb) })
   /** The account a window's `auth:*` calls answer for (see HandlerDeps). */
   const accountIdFor = (senderId: number): number =>
     accountForSender?.(senderId) ?? accounts.activeIdValue()
@@ -558,7 +598,18 @@ export function createHandlers({
       }
     },
     'stickers:sets': () => adapter.listStickerSets(),
+    /** 贴纸管理: the installed packs with their counts, for 数据与存储. */
+    'stickers:installed': () => adapter.installedStickerSets(),
     'stickers:set': (payload) => adapter.getStickerSet(payload.setId),
+    /**
+     * Installs / removes / archives one set. The 贴纸包盒子 and 数据与存储 → 贴纸包 both
+     * use it; the adapter announces the reloaded list with `evt:stickerSets`.
+     */
+    'stickers:changeSet': (payload) =>
+      adapter.changeStickerSet(payload.setId, {
+        installed: payload.installed,
+        ...(payload.archived === undefined ? {} : { archived: payload.archived }),
+      }),
     'stickers:customEmoji': (payload) => adapter.customEmojiStickers(payload.ids),
 
     'ui:saveDraft': (payload) => {
@@ -679,12 +730,96 @@ export function createHandlers({
     'settings:close': () => closeSettingsWindow(),
 
     /**
+     * 快捷键 (design doc §9.11.3): one global accelerator for 唤出主窗口. The
+     * registration happens before the write, so a shortcut another program owns
+     * is an error and the previous accelerator keeps working.
+     */
+    'shortcuts:get': () => ({
+      summon: getSummonShortcut(uiDb),
+      screenshot: getScreenshotShortcut(uiDb),
+    }),
+    'shortcuts:set': (payload) => {
+      // One registration for the pair: a screenshot key that collides with 唤出主窗口
+      // must fail before either is written, or the panel paints a shortcut that is
+      // not listening.
+      const next: ShortcutsState = {
+        summon: payload.summon === undefined ? getSummonShortcut(uiDb) : payload.summon,
+        screenshot:
+          payload.screenshot === undefined ? getScreenshotShortcut(uiDb) : payload.screenshot,
+      }
+      applyShortcuts(next)
+      if (payload.summon !== undefined) setSummonShortcut(uiDb, payload.summon)
+      if (payload.screenshot !== undefined) setScreenshotShortcut(uiDb, payload.screenshot)
+      return {
+        summon: getSummonShortcut(uiDb),
+        screenshot: getScreenshotShortcut(uiDb),
+      }
+    },
+    'shortcuts:reset': () => {
+      const next: ShortcutsState = {
+        summon: DEFAULT_SUMMON_SHORTCUT,
+        screenshot: DEFAULT_SCREENSHOT_SHORTCUT,
+      }
+      applyShortcuts(next)
+      setSummonShortcut(uiDb, next.summon)
+      setScreenshotShortcut(uiDb, next.screenshot)
+      return next
+    },
+
+    /**
+     * 账号与安全 → 编辑资料 (design doc §9.11.3). The photo is chosen in main: the
+     * renderer never sees a filesystem path, and a cancelled dialog leaves the
+     * current picture alone.
+     */
+    'profile:get': () => adapter.profile(),
+    'profile:set': (payload) => adapter.updateProfile(payload),
+    'profile:pickPhoto': async () => {
+      const win = BrowserWindow.getFocusedWindow()
+      const options: Electron.OpenDialogOptions = {
+        defaultPath: app.getPath('pictures'),
+        properties: ['openFile'],
+        filters: [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'webp'] }],
+      }
+      const result = win
+        ? await dialog.showOpenDialog(win, options)
+        : await dialog.showOpenDialog(options)
+      const path = result.canceled ? undefined : result.filePaths[0]
+      if (!path) return { profile: null }
+      return { profile: await adapter.setProfilePhoto(path) }
+    },
+
+    /**
+     * 两步验证. The password travels renderer → main only; the answer is TDLib's
+     * state, never the value (see packages/protocol/src/password.ts).
+     */
+    'password:get': () => adapter.passwordState(),
+    'password:set': (payload) => adapter.setPassword(payload),
+
+    /** 本地锁: local state, no account involved, so no adapter call. */
+    'lock:get': () => lock.state(),
+    'lock:set': (payload) => lock.set(payload),
+    'lock:unlock': ({ pin }) => lock.unlock(pin),
+    'lock:lock': () => lock.lock(),
+
+    /** 截图: the overlay's own window asks for the frozen screen, then sends the crop. */
+    'screenshot:state': () => screenshotState(),
+    'screenshot:capture': ({ png }) => saveScreenshot(png),
+    'screenshot:cancel': () => {
+      closeScreenshot()
+    },
+
+    /** 关于 → 检查更新: the latest GitHub release versus this build. */
+    'update:check': () => checkForUpdate(app.getVersion()),
+    'update:open': () => openReleasePage(),
+
+    /**
      * 消息通知 (design doc §9.11.3): the local 桌面通知 switch plus the account's
      * per-scope defaults. One read for the whole panel, so the three scopes it
      * paints cannot disagree with each other.
      */
     'notifications:get': async () => ({
       desktop: getDesktopNotifications(uiDb),
+      badge: getBadgeNotifications(uiDb),
       scopes: await adapter.notificationScopes(),
     }),
     /** The panel sends the whole triple it shows; the adapter preserves TDLib's rest. */
@@ -696,6 +831,11 @@ export function createHandlers({
      */
     'notifications:setDesktop': (payload) => {
       setDesktopNotifications(uiDb, payload.desktop)
+    },
+    /** 角标未读数: local, and the tray summary is repainted by main. */
+    'notifications:setBadge': (payload) => {
+      setBadgeNotifications(uiDb, payload.badge)
+      onBadgeChange?.()
     },
 
     /**
@@ -731,6 +871,50 @@ export function createHandlers({
       }
     },
 
+    /**
+     * 隐私与安全 (design doc §9.11.3): one read for the six rows, one write per
+     * row answered with what TDLib stored. The block list is a page of senders;
+     * 移出 sends the sender the panel drew, because a blocked channel is not a user.
+     */
+    'privacy:get': () => adapter.privacyState(),
+    'privacy:set': async ({ item, preset }) => ({ preset: await adapter.setPrivacy(item, preset) }),
+    'blocked:list': (payload) => adapter.blockedSenders(payload),
+    'blocked:remove': ({ kind, id }) => adapter.unblockSender({ kind, id }),
+
+    /** 登录设备: the account's sessions, 下线 one, or 退出所有其他设备. */
+    'sessions:list': () => adapter.activeSessions(),
+    'sessions:terminate': ({ id }) => adapter.terminateSession(id),
+    'sessions:terminateOthers': () => adapter.terminateOtherSessions(),
+
+    /**
+     * 数据与存储 → 自动下载 / 保存位置. The preset applies to TDLib before it is
+     * stored (only what the protocol layer accepted is remembered), and the folder
+     * comes from main's own picker — the renderer never types a filesystem path.
+     */
+    'downloads:get': () => downloadsState(),
+    'downloads:setAuto': async ({ network, preset }) => {
+      await adapter.setAutoDownload({ ...getAutoDownload(uiDb), [network]: preset })
+      setAutoDownloadPreset(uiDb, network, preset)
+      return downloadsState()
+    },
+    'downloads:clearPath': () => {
+      setDownloadPath(uiDb, null)
+      return downloadsState()
+    },
+    'downloads:pickPath': async () => {
+      const win = BrowserWindow.getFocusedWindow()
+      const options: Electron.OpenDialogOptions = {
+        defaultPath: getDownloadPath(uiDb) ?? app.getPath('downloads'),
+        properties: ['openDirectory', 'createDirectory'],
+      }
+      const result = win
+        ? await dialog.showOpenDialog(win, options)
+        : await dialog.showOpenDialog(options)
+      const path = result.canceled ? undefined : result.filePaths[0]
+      if (!path) return { path: null }
+      setDownloadPath(uiDb, path)
+      return { path }
+    },
     'proxy:get': async () => proxyController.state() ?? proxyController.resolve({ apply: false }),
     /**
      * 设置 → 网络与代理. A manual configuration is applied before it is persisted
@@ -783,7 +967,11 @@ export function createHandlers({
       const name = item?.fileName?.trim() || basename(source)
       const video = item?.kind === 'video'
       const options: Electron.SaveDialogOptions = {
-        defaultPath: join(app.getPath(video ? 'videos' : 'pictures'), name),
+        // 保存位置 overrides the OS folder; the filename still comes from the media.
+        defaultPath: join(
+          getDownloadPath(uiDb) ?? app.getPath(video ? 'videos' : 'pictures'),
+          name,
+        ),
         filters: [
           video
             ? { name: '视频', extensions: [extensionOf(name, 'mp4')] }
@@ -865,7 +1053,7 @@ export function createHandlers({
     'qr:save': async (payload) => {
       const win = getQrWindow()
       const options: Electron.SaveDialogOptions = {
-        defaultPath: join(app.getPath('pictures'), '群二维码.png'),
+        defaultPath: join(getDownloadPath(uiDb) ?? app.getPath('pictures'), '群二维码.png'),
         filters: [{ name: '图片', extensions: ['png'] }],
       }
       const result = win

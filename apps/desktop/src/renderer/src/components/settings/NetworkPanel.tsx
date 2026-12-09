@@ -93,7 +93,7 @@ export function NetworkPanel({ onError }: NetworkPanelProps) {
   return (
     <>
       <SettingsGroup title="代理">
-        <SettingsRow label="使用系统代理" description="跟随 Windows 的代理设置，没配置时直连">
+        <SettingsRow label="使用系统代理">
           {/* Both switches wait for `proxy:get` / `network:get`: before that answer
               `mode` would be the 跟随系统 guess and the reader would watch it flip. */}
           {state ? (
@@ -116,7 +116,7 @@ export function NetworkPanel({ onError }: NetworkPanelProps) {
           </SettingsRow>
         ) : null}
 
-        <SettingsRow label="优先使用 IPv6" description="网络或代理只有 IPv6 时再打开">
+        <SettingsRow label="优先使用 IPv6">
           {state ? (
             <Switch
               checked={proxy.preferIpv6}
@@ -129,7 +129,7 @@ export function NetworkPanel({ onError }: NetworkPanelProps) {
 
       {mode === 'system' ? null : (
         <SettingsGroup title="代理服务器">
-          <SettingsRow label="直连" description="不使用任何代理" onClick={() => void proxy.setMode('off')}>
+          <SettingsRow label="直连" onClick={() => void proxy.setMode('off')}>
             {check(mode === 'off')}
           </SettingsRow>
 
@@ -149,7 +149,7 @@ export function NetworkPanel({ onError }: NetworkPanelProps) {
               </button>
             </div>
           ) : (
-            <SettingsRow label="添加代理" description="SOCKS5 / HTTP / MTProxy" onClick={openEditor}>
+            <SettingsRow label="添加代理" onClick={openEditor}>
               {check(false, true)}
             </SettingsRow>
           )}

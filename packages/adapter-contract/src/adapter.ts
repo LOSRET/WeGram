@@ -1,5 +1,8 @@
 import type {
   AuthState,
+  AutoDownloadState,
+  BlockedList,
+  BlockedSenderKind,
   BotCommandsAnswer,
   CallbackAnswer,
   ChatReport,
@@ -25,9 +28,18 @@ import type {
   NotificationScopes,
   ScopeNotificationSettings,
   PeerStatus,
+  PrivacyItem,
+  PrivacyPreset,
+  PrivacyPresetWrite,
+  PrivacyState,
+  PasswordState,
+  ProfileWrite,
+  SelfProfile,
+  InstalledStickerSet,
   ProxyConfig,
   ProxyTestResult,
   Self,
+  SessionsState,
   StickerSet,
   StickerSetSummary,
   StorageFreed,
@@ -166,6 +178,33 @@ export interface TelegramAdapter {
   restartAuth(): Promise<AuthState>
   logout(): Promise<void>
   me(): Promise<Self>
+  /**
+   * 编辑资料: this account's own name, username and bio, as the settings window
+   * paints them. `me()` is the header's three-field identity and stays that small.
+   */
+  profile(): Promise<SelfProfile>
+  /** 保存资料: writes the whole form and answers the stored profile. */
+  updateProfile(input: ProfileWrite): Promise<SelfProfile>
+  /**
+   * 更换头像: uploads a local picture (already chosen by main's file dialog) and
+   * answers the refreshed profile. The path never reaches the renderer.
+   */
+  setProfilePhoto(filePath: string): Promise<SelfProfile>
+
+  /**
+   * 两步验证 (design doc §9.11.3): whether the account has a cloud password, its
+   * hint and whether a recovery email exists. Never the password itself.
+   */
+  passwordState(): Promise<PasswordState>
+  /**
+   * 设置 / 修改 / 关闭 两步验证 in one call (TDLib's setPassword): an empty
+   * `newPassword` removes it, and changing or removing needs `currentPassword`.
+   */
+  setPassword(input: {
+    currentPassword?: string
+    newPassword: string
+    hint?: string
+  }): Promise<PasswordState>
 
   listChats(input: InvokeRequest<'chats:list'>): Promise<ChatSummary[]>
   /**
@@ -509,6 +548,12 @@ export interface TelegramAdapter {
   }): Promise<{ localId: string; message: Message }>
 
   listStickerSets(): Promise<StickerSetSummary[]>
+  /**
+   * 贴纸管理 (设置 → 数据与存储): every installed set with its sticker count and
+   * its installed/archived flags. The 表情 panel reads the smaller summaries; this
+   * list exists so a pack can be removed without opening it.
+   */
+  installedStickerSets(): Promise<InstalledStickerSet[]>
   getStickerSet(setId: string): Promise<StickerSet>
   /**
    * Installs, removes or archives one sticker set (TDLib `changeStickerSet`).
@@ -592,6 +637,41 @@ export interface TelegramAdapter {
    * and count (TDLib never says which file ids went).
    */
   clearStorage(kinds: StorageMediaKind[]): Promise<StorageFreed>
+
+  /**
+   * 自动下载 (design doc §9.11.3): writes TDLib's preset for each network type.
+   * TDLib keeps no readable "current preset", so main owns the choice in `ui.db`
+   * and replays it here on change and once per signed-in session.
+   */
+  setAutoDownload(state: AutoDownloadState): Promise<void>
+
+  /**
+   * 登录设备 (design doc §9.11.3): every session Telegram says is signed in,
+   * current one first. Read from TDLib's `getActiveSessions`; the ids are opaque
+   * strings that go back verbatim.
+   */
+  activeSessions(): Promise<SessionsState>
+  /** 下线 one device (`terminateSession`); the current session is TDLib's to refuse. */
+  terminateSession(sessionId: string): Promise<void>
+  /** 退出所有其他设备 (`terminateAllOtherSessions`). */
+  terminateOtherSessions(): Promise<void>
+
+  /**
+   * 隐私与安全's six rules (design doc §9.11.3), each narrowed to the panel's
+   * 所有人 / 联系人 / 没有人 / 自定义. A rule set with named exceptions is 自定义 and
+   * is never rewritten unless the reader picks a preset.
+   */
+  privacyState(): Promise<PrivacyState>
+  /** Writes one preset and answers what TDLib stored for that item. */
+  setPrivacy(item: PrivacyItem, preset: PrivacyPresetWrite): Promise<PrivacyPreset>
+
+  /**
+   * 黑名单 (design doc §9.11.3): one page of TDLib's main block list as senders —
+   * a person or a chat — with the titles and photos the list draws.
+   */
+  blockedSenders(input: { offset?: number; limit?: number }): Promise<BlockedList>
+  /** 移出黑名单 (`setMessageSenderBlockList` with a null list). */
+  unblockSender(sender: { kind: BlockedSenderKind; id: number }): Promise<void>
 }
 
 /** Shared emitter plumbing for the concrete adapters. */

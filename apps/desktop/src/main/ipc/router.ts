@@ -26,7 +26,12 @@ export interface IpcContext {
 }
 
 export type IpcHandlerMap = {
-  [C in InvokeChannel]?: (
+  /**
+   * Every channel is required: an optional map silently skipped a handler whose
+   * channel was declared, and the renderer then got 「No handler registered」 at
+   * runtime instead of a compile error (stickers:changeSet, 2026-12-09).
+   */
+  [C in InvokeChannel]: (
     payload: InvokeRequest<C>,
     context: IpcContext,
   ) => Promise<InvokeResponse<C>> | InvokeResponse<C>

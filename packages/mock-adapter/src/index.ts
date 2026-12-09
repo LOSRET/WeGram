@@ -3,12 +3,17 @@ import { randomUUID } from 'node:crypto'
 import { AppError } from '@wegram/protocol'
 import type {
   AuthState,
+  AutoDownloadState,
   BootState,
   ChatSummary,
   ConnectionState,
   Contact,
   CustomEmojiSticker,
   InlineButtonCallback,
+  InstalledStickerSet,
+  PasswordState,
+  ProfileWrite,
+  SelfProfile,
   Message,
   MessageProperties,
   MiniAppOpenRequest,
@@ -59,6 +64,7 @@ import {
   type MockNewerQuery,
 } from './history'
 import { createMockNotifications } from './notifications'
+import { createMockSecurity } from './security'
 import { createMockPolls } from './polls'
 import { mockMessageProperties } from './properties'
 import { searchChats, searchMessages, searchMessagesInScope } from './search'
@@ -134,6 +140,12 @@ export class MockAdapter extends AdapterEmitter implements TelegramAdapter {
   private readonly stickerSetState = initialMockStickerSetState()
   /** 消息通知's scope defaults; in memory, like every other fixture write. */
   private readonly mockNotifications = createMockNotifications()
+  /** 编辑资料's bio and 两步验证; in memory, like every other fixture write. */
+  private profileBio = ''
+  private cloudPassword: string | null = null
+  private cloudHint = ''
+  /** 隐私与安全 + 登录设备: the shared fake session state and the blocked demo rows. */
+  private readonly security = createMockSecurity()
   /**
    * 数据与存储: a plausible cache for the fixture account (the shared demo numbers
    * live in `@wegram/mock-fixtures`). The generated media is a few megabytes, but
@@ -297,6 +309,80 @@ export class MockAdapter extends AdapterEmitter implements TelegramAdapter {
     if (this.auth.kind !== 'ready') throw new AppError('auth_required', 'Not signed in')
     const avatarUrl = this.assets.selfAvatarUrl
     return avatarUrl ? { ...this.auth.me, avatarUrl } : this.auth.me
+  }
+
+  /**
+   * 编辑资料 (design doc §9.11.3): the fixture account's own name, username and bio.
+   * Everything is in memory — a restart restores the demo account — and the auth
+   * snapshot is repainted so the shell header follows a rename.
+   */
+  async profile(): Promise<SelfProfile> {
+    const me = await this.me()
+    return {
+      firstName: me.firstName,
+      lastName: me.lastName ?? '',
+      username: me.username ?? '',
+      bio: this.profileBio,
+      ...(me.phone ? { phone: me.phone } : {}),
+      ...(me.avatarUrl ? { avatarUrl: me.avatarUrl } : {}),
+    }
+  }
+
+  async updateProfile(input: ProfileWrite): Promise<SelfProfile> {
+    if (this.auth.kind !== 'ready') throw new AppError('auth_required', 'Not signed in')
+    const previous = this.auth.me
+    this.setAuth({
+      kind: 'ready',
+      me: {
+        id: previous.id,
+        firstName: input.firstName,
+        ...(input.lastName ? { lastName: input.lastName } : {}),
+        ...(input.username ? { username: input.username } : {}),
+        ...(previous.phone ? { phone: previous.phone } : {}),
+        ...(previous.avatarUrl ? { avatarUrl: previous.avatarUrl } : {}),
+      },
+    })
+    this.profileBio = input.bio
+    return this.profile()
+  }
+
+  async setProfilePhoto(filePath: string): Promise<SelfProfile> {
+    this.assets.selfAvatarUrl = this.options.registerMedia(filePath)
+    if (this.auth.kind === 'ready') {
+      this.setAuth({
+        kind: 'ready',
+        me: { ...this.auth.me, avatarUrl: this.assets.selfAvatarUrl },
+      })
+    }
+    return this.profile()
+  }
+
+  /** 两步验证: no recovery email exists in the fixture, so only the password moves. */
+  async passwordState(): Promise<PasswordState> {
+    return {
+      hasPassword: this.cloudPassword !== null,
+      hint: this.cloudHint,
+      hasRecoveryEmail: false,
+      pendingResetDate: 0,
+    }
+  }
+
+  async setPassword(input: {
+    currentPassword?: string
+    newPassword: string
+    hint?: string
+  }): Promise<PasswordState> {
+    if (this.cloudPassword !== null && input.currentPassword !== this.cloudPassword) {
+      throw new AppError('invalid_payload', '当前密码不正确')
+    }
+    if (input.newPassword === '') {
+      this.cloudPassword = null
+      this.cloudHint = ''
+      return this.passwordState()
+    }
+    this.cloudPassword = input.newPassword
+    this.cloudHint = input.hint ?? ''
+    return this.passwordState()
   }
 
   /** The chat endpoints; their rules live in ./chats.ts. */
@@ -525,6 +611,17 @@ export class MockAdapter extends AdapterEmitter implements TelegramAdapter {
     return listMockStickerSets(this.assets, this.stickerSetState)
   }
 
+  async installedStickerSets(): Promise<InstalledStickerSet[]> {
+    return listMockStickerSets(this.assets, this.stickerSetState).map((set) => ({
+      id: set.id,
+      title: set.title,
+      size: this.assets.stickers.length,
+      installed: true,
+      archived: false,
+      ...(set.thumbnail ? { thumbnail: set.thumbnail } : {}),
+    }))
+  }
+
   async getStickerSet(setId: string): Promise<StickerSet> {
     return getMockStickerSet(this.assets, this.stickerSetState, setId)
   }
@@ -679,6 +776,10 @@ export class MockAdapter extends AdapterEmitter implements TelegramAdapter {
     // Fixtures never leave the machine: there is no address family to prefer.
   }
 
+  async setAutoDownload(_state: AutoDownloadState): Promise<void> {
+    // The fixture has no network: the panel's local choice is all there is to show.
+  }
+
   async notificationScopes(): Promise<NotificationScopes> {
     return this.mockNotifications.all()
   }
@@ -689,6 +790,14 @@ export class MockAdapter extends AdapterEmitter implements TelegramAdapter {
   ): Promise<void> {
     this.mockNotifications.set(scope, settings)
   }
+
+  readonly activeSessions = this.security.activeSessions
+  readonly terminateSession = this.security.terminateSession
+  readonly terminateOtherSessions = this.security.terminateOtherSessions
+  readonly privacyState = this.security.privacyState
+  readonly setPrivacy = this.security.setPrivacy
+  readonly blockedSenders = this.security.blockedSenders
+  readonly unblockSender = this.security.unblockSender
 
   async storageUsage(): Promise<StorageUsage> {
     return {

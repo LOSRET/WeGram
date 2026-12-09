@@ -35,6 +35,8 @@ Scope: the demo account both fakes serve — the Electron mock adapter
 - `services.ts` — the demo's service rows (a missed call, a self-destructed photo):
   the finished text a fixture carries, so the centered notices can be seen without
   TDLib. Split out of `data.ts` for the same size budget.
+- `security.ts` — `blockedSeed`: 黑名单's demo rows (two fixture people and a
+  channel), with the titles and handles the rest of the dataset uses.
 - `lookup.ts` — the lookups both fakes make over the dataset: `seedByChatId` /
   `seedByUserId` / `seedByUsername` (a person's handle or a bot's), `senderById` (a group
   member who has no private chat, for their 资料卡), `memberByUsername`

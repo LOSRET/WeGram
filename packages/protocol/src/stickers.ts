@@ -58,6 +58,25 @@ export const stickerSetSchema = stickerSetSummarySchema.extend({
 export type StickerSet = z.infer<typeof stickerSetSchema>
 
 /**
+ * One row of 贴纸管理 (设置 → 数据与存储): a set this account has installed.
+ *
+ * `stickerSetSummarySchema` is the 表情 panel's tab (id + title + cover) and stays
+ * that small because the picker asks once per set; this row adds what a management
+ * list needs — the sticker count and whether the set is installed or archived —
+ * without dragging the set's contents across IPC.
+ */
+export const installedStickerSetSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  /** TDLib's `size`: how many stickers the set holds. */
+  size: z.number().int().nonnegative(),
+  installed: z.boolean(),
+  archived: z.boolean(),
+  thumbnail: stickerSchema.optional(),
+})
+export type InstalledStickerSet = z.infer<typeof installedStickerSetSchema>
+
+/**
  * One custom emoji's artwork, keyed by the id a `customEmoji` text entity carries.
  *
  * Telegram Premium's inline emoji are stickers rather than characters: the message

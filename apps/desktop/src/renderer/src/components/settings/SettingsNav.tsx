@@ -53,6 +53,18 @@ const ICONS: Record<string, ReactNode> = {
       <path d="M8 2.1c1.7 1.7 2.5 3.8 2.5 5.9s-.8 4.2-2.5 5.9c-1.7-1.7-2.5-3.8-2.5-5.9S6.3 3.8 8 2.1z" />
     </svg>
   ),
+  privacy: (
+    <svg {...iconProps}>
+      <path d="M8 2.2 13 4v4.1c0 2.9-2 4.9-5 5.7-3-.8-5-2.8-5-5.7V4z" />
+      <path d="m5.8 7.8 1.5 1.5 2.9-2.9" />
+    </svg>
+  ),
+  shortcuts: (
+    <svg {...iconProps}>
+      <rect x="1.8" y="4" width="12.4" height="8" rx="1.4" />
+      <path d="M4.2 6.6h.01M6.5 6.6h.01M8.8 6.6h.01M11.1 6.6h.01M4.2 9.4h.01M6.5 9.4h.01M8.8 9.4h.01M11.1 9.4h.01" />
+    </svg>
+  ),
   about: (
     <svg {...iconProps}>
       <circle cx="8" cy="8" r="5.9" />

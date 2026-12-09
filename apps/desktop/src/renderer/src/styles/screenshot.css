@@ -1,0 +1,128 @@
+/* 截图 (design doc §9.11.3): the frozen display, the drag rectangle and its little
+   action bar. The page is the screen, so nothing here may scroll or select. */
+
+.wx-shot {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  background: #000;
+  cursor: crosshair;
+  user-select: none;
+}
+
+.wx-shot__image {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  /* The frozen frame is the display's exact bitmap; filling the window keeps one
+     scale factor for the selection instead of letter-boxing it. */
+  object-fit: fill;
+  pointer-events: none;
+  -webkit-user-drag: none;
+}
+
+.wx-shot__loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  font-size: 13px;
+}
+
+.wx-shot__shade {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+}
+
+/* The selection stays at full brightness: its huge shadow is the dim over the rest
+   of the screen, which is cheaper and smoother than four mask rectangles. */
+.wx-shot__rect {
+  position: absolute;
+  box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.35);
+  outline: 1px solid var(--wx-brand);
+  pointer-events: none;
+}
+
+.wx-shot__size {
+  position: absolute;
+  top: -24px;
+  left: 0;
+  padding: 2px 6px;
+  border-radius: 3px;
+  background: rgba(0, 0, 0, 0.65);
+  color: #fff;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.wx-shot__tip {
+  position: absolute;
+  top: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 6px 12px;
+  border-radius: 14px;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  font-size: 12px;
+  pointer-events: none;
+}
+
+.wx-shot__bar {
+  position: absolute;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--wx-elevated);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
+  cursor: default;
+}
+
+.wx-shot__size-text {
+  font-size: 12px;
+  color: var(--wx-text-secondary);
+}
+
+.wx-shot__cancel,
+.wx-shot__confirm {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 4px;
+  border: 1px solid var(--wx-line-strong);
+  background: transparent;
+  color: var(--wx-text);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.wx-shot__confirm {
+  border-color: var(--wx-brand);
+  background: var(--wx-brand);
+  color: #fff;
+}
+
+.wx-shot__confirm:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.wx-shot__error {
+  position: absolute;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 6px 12px;
+  border-radius: 6px;
+  background: rgba(250, 81, 81, 0.92);
+  color: #fff;
+  font-size: 12px;
+}

@@ -28,6 +28,7 @@ const SCOPES: readonly { key: NotificationScope; title: string }[] = [
  */
 export function NotificationPanel() {
   const [desktop, setDesktop] = useState<boolean | null>(null)
+  const [badge, setBadge] = useState<boolean | null>(null)
   const [scopes, setScopes] = useState<NotificationScopes | null>(null)
   const [error, setError] = useState<string | null>(null)
 
@@ -37,6 +38,7 @@ export function NotificationPanel() {
       .then((state) => {
         if (cancelled) return
         setDesktop(state.desktop)
+        setBadge(state.badge)
         setScopes(state.scopes)
       })
       .catch((failure: unknown) => {
@@ -53,6 +55,16 @@ export function NotificationPanel() {
       await invoke('notifications:setDesktop', { desktop: next })
     } catch (failure) {
       setDesktop(!next)
+      setError(errorMessage(failure))
+    }
+  }
+
+  const toggleBadge = async (next: boolean): Promise<void> => {
+    setBadge(next)
+    try {
+      await invoke('notifications:setBadge', { badge: next })
+    } catch (failure) {
+      setBadge(!next)
       setError(errorMessage(failure))
     }
   }
@@ -78,7 +90,7 @@ export function NotificationPanel() {
   return (
     <>
       <SettingsGroup title="通知">
-        <SettingsRow label="桌面通知" description="在系统通知中心弹出新消息提醒">
+        <SettingsRow label="桌面通知">
           {/* Nothing to flip before the read lands: painting the default "on"
               would be a guess, and painting "off" showed a switch that changed
               itself a frame later (the panel was measured doing exactly that). */}
@@ -90,9 +102,17 @@ export function NotificationPanel() {
             />
           )}
         </SettingsRow>
+        <SettingsRow label="角标未读数">
+          {/* Same rule as 桌面通知: no switch before the read lands. */}
+          {badge === null ? null : (
+            <Switch
+              checked={badge}
+              label="角标未读数"
+              onChange={(next) => void toggleBadge(next)}
+            />
+          )}
+        </SettingsRow>
       </SettingsGroup>
-
-      <p className="wx-set-note">各类会话的默认值；单个会话自己的免打扰优先于这里。</p>
 
       {current
         ? SCOPES.map(({ key, title }) => (

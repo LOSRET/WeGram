@@ -21,6 +21,19 @@ login-window.ts     the frameless 280×373 login BrowserWindow (#login/<accountI
 viewer.ts           the 图片和视频 window; unowned on purpose (see below), pins/hides it
 settings-window.ts  the 设置 window: frameless 640×558, NOT parented (design doc §9.11);
                     the shell's close, 退出登录 and before-quit close it explicitly
+lock-controller.ts  本地锁 (§9.11.3): the locked flag, auto-lock from
+                    powerMonitor.getSystemIdleTime(), lock-screen/suspend, the 5-attempt /
+                    30 s limit, and onLocked (settings / viewer / Mini App / report close).
+                    The PIN lives only as a scrypt hash in store/lock.ts; nothing here
+                    keeps the value.
+screenshot.ts       截图 (§9.11.3): desktopCapturer freezes the display under the pointer,
+                    a frameless overlay covers that display, and main writes the PNG the
+                    overlay cropped (clipboard + 保存位置). Hides the app's windows for the
+                    capture and shows them again behind the overlay. The crop is NOT done
+                    here — DIP-vs-physical arithmetic belongs in the renderer's canvas.
+screenshot-name.ts  (pure) WeGram-YYYYMMDD-HHmmss.png
+update.ts           关于 → 检查更新: /releases/latest from GitHub, semver compare, the
+                    release page opens in the browser. No updater, no download.
 qr-window.ts        the 群二维码 window: frameless 360×560, parented to the shell (closes
                     with it), owns the chat it draws for qr:info and the window's ×
 report-window.ts    举报 (§9.13): frameless 380×560, parented to WHOEVER opened it — the
@@ -73,7 +86,9 @@ tray.ts / tray-icon.ts / tray-badge.ts  the Windows notification-area icon (best
                     (nativeImage.toBitmap → dots → createFromBitmap): the area has no
                     badge API, and 16 px cannot show a legible count, so the number
                     stays in the tooltip and the icon only says "something is unread"
-ipc/router.ts       per-channel zod validation, typed handler map, Result envelope
+ipc/router.ts       per-channel zod validation, typed handler map (EVERY channel
+                    required — a missing one is a compile error, not a runtime
+                    「No handler registered」), Result envelope
 ipc/handlers.ts     one handler per invoke channel
 accounts/           多账号 (design doc §15): manager.ts owns one TDLib client per
                     account row (ui.db's `accounts`), keeps each client's
@@ -107,8 +122,13 @@ telegram/tdlib/     lifecycle.ts (create / crash / restart the client, reports B
                     rich, poll, media.ts holds the one media field table)
 telegram/tdlib/actions/  TDLib requests as functions over ActionDeps, grouped into
                     chats / pins / history / files / send / comments / poll / users /
-                    notification-settings (消息通知's per-scope defaults) and web
-                    (即时预览's getWebPageInstantView)
+                    notification-settings (消息通知's per-scope defaults) / sessions
+                    (登录设备's getActiveSessions + terminate) / security (隐私六项's
+                    getUserPrivacySettingRules + the block list + 两步验证's
+                    getPasswordState/setPassword) / profile (编辑资料's setName /
+                    setUsername / setBio / setProfilePhoto and the bio read) /
+                    downloads (自动下载's preset replay) and web (即时预览's
+                    getWebPageInstantView)
                     (index.ts re-exports); `poll.ts` also owns the visible-poll read
                     (`messages:refreshPoll`): `getMessage` for an ordinary row, plus
                     `getMessageThreadHistory` (one row, server) when the row names its
@@ -139,6 +159,11 @@ telegram/tdlib/bot-api.ts  createBotApi: the bot seam methods (bots:commands / b
 telegram/tdlib/user-api.ts  createUserApi: the person seam methods (userStatus, 资料卡,
                     共同群聊, 举报 and the note / contact writes) as one bound object,
                     split out of index.ts at the same budget
+telegram/tdlib/security-api.ts  createSecurityApi: 隐私与安全's six rules + 黑名单,
+                    登录设备's session list/terminate and 两步验证's state/write as one
+                    bound object, the way user-api does. The TDLib calls live in actions/security.ts and
+                    actions/sessions.ts; map/security.ts owns the rule-preset and
+                    session-kind tables (and their tests)
 media/              registry.ts (token → path | fileId) / protocol.ts (wx-media://: disk
                     Range streams, plus the branch that tails a download) / stream.ts
                     (the byte pump, pure) / leases.ts (per-file download holders, pure) /
@@ -148,7 +173,9 @@ media/              registry.ts (token → path | fileId) / protocol.ts (wx-medi
                     handler, pruned at startup once stale)
 store/              ui-db.ts (all SQL) / settings.ts (proxy + TDLib network options) /
                     prefs.ts (ui.db-backed 关闭主窗口 · 发送消息 · 消息字号 · 桌面通知 ·
-                    缓存上限, read on demand)
+                    角标未读数 · 缓存上限 · 自动下载 · 保存位置 · 唤出主窗口 · 截图,
+                    read on demand) / lock.ts (本地锁: scrypt hash + the auto-lock row;
+                    no SQL, no cached PIN)
 storage-usage.ts    数据与存储's pure rule: 缓存上限 → bytes
 proxy*.ts           proxy DTO ↔ stored config
 proxy-controller.ts the ONE place that decides the proxy in force (§6.4): manual →
@@ -207,6 +234,23 @@ change belongs in the adapter.
   is granted to the shell window only (`index.ts`, both the request and the check
   handler): Electron's default with no handler is "allow everything", which would
   let the login / 群二维码 / viewer windows open a device.
+- **A local lock stores a hash, and the lock screen is not a second login.** 本地锁's
+  PIN goes through scrypt in `store/lock.ts`; `lock-controller.ts` never keeps it and
+  `lock:set` refuses to disable or replace one without the current PIN. Locking closes
+  the settings / viewer / Mini App / report windows and publishes `evt:lock`; the shell
+  paints `LockScreen`, whose Esc does nothing. Auto-lock reads
+  `powerMonitor.getSystemIdleTime()` every 30 s and also fires on `lock-screen` / `suspend`.
+  The session behind it is still signed in — do not describe it as 两步验证.
+- **截图's crop happens in the renderer.** `desktopCapturer` answers the display's bitmap
+  (`thumbnailSize` in physical pixels); the overlay scales it to the window and crops on a
+  canvas with `naturalWidth / innerWidth`, then sends finished PNG bytes. Main only
+  writes and copies. Do not "simplify" this into `nativeImage.crop`: DIP vs physical
+  pixels is the arithmetic that breaks on a 125 % display. 截图 also hides the app's own
+  windows for the capture and restores them behind the overlay.
+- **检查更新 never downloads.** `update.ts` reads GitHub's `/releases/latest` with a
+  12 s `AbortSignal.timeout`; a 404 is 「还没有发布正式版本」, a network failure is an
+  `AppError('network')`, and 打开发布页 is `shell.openExternal`. There is no updater
+  state to persist and no installer to run.
 - **The renderer never sees a filesystem path.** Only the adapters may call
   `media/registry.ts` to mint a `wx-media://f/<token>` URL; `media/protocol.ts`
   resolves tokens and never request paths, and it must keep Range support.
@@ -253,6 +297,10 @@ change belongs in the adapter.
   ("text shown instead of a raw URL") arrived without its target and rendered as dead
   text — the reported "链接点不了" (2026-11-24). `map/rich-text.ts` synthesises the same
   shape for `richTextUrl`; a fix in one place must move the field into the type in both.
+- **Every declared channel needs a handler, and the map enforces it.** `IpcHandlerMap`
+  used to make each key optional, so `stickers:changeSet` shipped declared-but-unhandled
+  and the renderer got 「No handler registered」 from the 贴纸包 移除 button (2026-12-09).
+  Keep the mapped type required: a new channel without a handler must fail `pnpm typecheck`.
 - **A handler's data must be exactly `InvokeResponse<C>` — the handler map is typed
   that way.** Responses are not zod-validated in the router, so a shape mismatch reaches
   the renderer silently. One did: `chats:inviteLink` was declared `{ link: string }` but
