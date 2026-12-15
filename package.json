@@ -17,9 +17,12 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "electron:install": "pnpm --filter @wegram/desktop exec install-electron",
+    "where": "node scripts/where.mjs",
+    "map:build": "node scripts/agent-map-build.mjs",
+    "map:check": "node scripts/agent-map-check.mjs",
     "sync-version": "node scripts/sync-version.mjs",
     "check:version": "node scripts/check-version.mjs",
-    "verify": "pnpm check:version && pnpm lint && pnpm typecheck && pnpm test && pnpm build"
+    "verify": "pnpm check:version && pnpm map:check && pnpm lint && pnpm typecheck && pnpm test && pnpm build"
   },
   "devDependencies": {
     "eslint": "10.15.0",

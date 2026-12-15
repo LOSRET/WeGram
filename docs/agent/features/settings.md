@@ -1,0 +1,61 @@
+---
+title: Settings and preferences (设置 本地锁 截图 快捷键 数据与存储)
+aliases: 设置, 设置窗口, 设置项, 偏好设置, 通用, 外观, 跟随系统, 消息字号, 关闭主窗口, 开机自启, 发送消息, 消息通知, 桌面通知, 角标未读数, 私聊通知, 群聊通知, 频道通知, 快捷键, 唤出主窗口, 截图, 恢复默认, 数据与存储, 缓存上限, 清理缓存, 自动下载, 保存位置, 贴纸管理, 网络与代理, 使用系统代理, 优先使用 IPv6, 隐私与安全, 黑名单, 本地锁, 自动锁定, 解锁, 两步验证, 编辑资料, 登录设备, 关于, 检查更新, 打开发布页, settings, settings window, preferences, SettingsWindow, SettingsStore, prefs, ui.db, settings.json, app_settings, settings:get, settings:set, settings:open, settings:close, GeneralPanel, NotificationPanel, StoragePanel, PrivacyPanel, ShortcutsPanel, LockPinDialog, ScreenshotOverlay
+recipes: add-persisted-setting, add-ipc-command, add-ui-feature
+---
+
+# Settings and preferences
+
+## 先看哪里
+- Window/navigation: `apps/desktop/src/main/settings-window.ts` owns the single frameless 640×558 `#settings` window (`openSettingsWindow`, `closeSettingsWindow`, `setSettingsTheme`); `apps/desktop/src/main/ipc/handlers.ts` exposes `settings:open`/`settings:close`; `apps/desktop/src/renderer/src/main.tsx` routes the hash.
+  `apps/desktop/src/renderer/src/screens/SettingsWindow.tsx` owns `SECTIONS`/`SectionKey` (账号与安全 / 通用 / 消息通知 / 快捷键 / 数据与存储 / 网络与代理 / 隐私与安全 / 关于), the `settings:get`/`settings:set` local state and `evt:theme`; `apps/desktop/src/renderer/src/components/settings/SettingsNav.tsx` owns `ICONS` and the 160 px row list.
+
+- Ownership overview: `apps/desktop/src/main/store/prefs.ts` for local `ui.db` preferences; `apps/desktop/src/main/store/ui-db.ts` `UiDatabase.getSetting/setSetting` and `app_settings`; `apps/desktop/src/main/store/settings.ts` `SettingsStore` (proxy + `preferIpv6` only); `apps/desktop/src/main/store/lock.ts` (scrypt hash + auto-lock); `apps/desktop/src/main/security/secrets.ts` DPAPI; `apps/desktop/src/main/autostart.ts` OS login item.
+  `apps/desktop/src/main/index.ts` owns `startShortcuts`/`applyShortcuts`, `applyCacheLimit`, `applyAutoDownload`.
+
+- Protocol: `packages/protocol/src/settings.ts` (`appSettingsSchema`, `appSettingsPatchSchema`, proxy/network), plus `packages/protocol/src/notification.ts`, `packages/protocol/src/storage.ts`, `packages/protocol/src/downloads.ts`, `packages/protocol/src/shortcuts.ts`, `packages/protocol/src/privacy.ts`, `packages/protocol/src/blocked.ts`, `packages/protocol/src/sessions.ts`, `packages/protocol/src/password.ts`, `packages/protocol/src/profile.ts`, `packages/protocol/src/lock.ts`, `packages/protocol/src/screenshot.ts`, `packages/protocol/src/update.ts`.
+  Their channel tables spread into `packages/protocol/src/channels.ts`; `packages/protocol/src/events.ts` owns `evt:theme`, `evt:settings`, `evt:lock`, `evt:mediaCleared`. `apps/desktop/src/preload/index.ts` whitelists protocol channels automatically.
+
+- Panels/primitives: `apps/desktop/src/renderer/src/components/settings/` has `GeneralPanel`, `NotificationPanel`, `ShortcutsPanel`, `StoragePanel`, `PrivacyPanel`, `NetworkPanel`, `AccountPanel`, `AboutPanel`, `DownloadSettings`, `StickerManager` and dialogs `ProfileEditDialog`, `TwoStepDialog`, `LockPinDialog`; shared `SettingsGroup`, `SettingsRow`, `SettingsSelect`, `Switch`, `Modal`; measured styles in `apps/desktop/src/renderer/src/styles/settings.css`.
+
+- Main effect modules: `apps/desktop/src/main/ipc/handlers.ts` (settings/notifications/storage/downloads/shortcuts/profile/password/lock/screenshot/update/privacy/blocked/sessions/proxy/network block around lines 691–955) calls `apps/desktop/src/main/lock-controller.ts`, `apps/desktop/src/main/screenshot.ts`, `apps/desktop/src/main/notifications.ts`, `apps/desktop/src/main/update.ts`, `apps/desktop/src/main/autostart.ts` and TDLib actions in `apps/desktop/src/main/telegram/tdlib/actions/notification-settings.ts`, `apps/desktop/src/main/telegram/tdlib/actions/security.ts`, `apps/desktop/src/main/telegram/tdlib/actions/sessions.ts`, `apps/desktop/src/main/telegram/tdlib/actions/profile.ts`, `apps/desktop/src/main/telegram/tdlib/actions/storage.ts`, `apps/desktop/src/main/telegram/tdlib/actions/downloads.ts`, with matching mock/preview behavior.
+
+## 改动落点
+- Protocol: for a general shell setting add the field/enum to `appSettingsSchema` in `packages/protocol/src/settings.ts`; `appSettingsPatchSchema` derives automatically and omits read-only capability fields such as `canLaunchAtLogin`. For a dedicated group add the DTO and `xxxInvokeChannels`/`xxxInvokeSchemas` in its domain module and spread them into `packages/protocol/src/channels.ts`. Never put write-only passwords/PINs in response DTOs.
+
+- Storage owner in main: UI/local preference → add key constant, getter/setter and zod `safeParse` fallback in `apps/desktop/src/main/store/prefs.ts` using `uiDb.getSetting/setSetting` (all SQL stays in `apps/desktop/src/main/store/ui-db.ts`; structured state needs a table/migration and `UiDatabase.write`).
+  Pre-window-only state → `apps/desktop/src/main/store/settings.ts` + sealed secret via `apps/desktop/src/main/security/secrets.ts`; account state → TDLib action + mock; OS state → `apps/desktop/src/main/autostart.ts`/`globalShortcut` registration, never mirrored.
+
+- Adapter seam/fakes (TDLib-owned settings): add the method to `packages/adapter-contract/src/adapter.ts`; implement the real request in `apps/desktop/src/main/telegram/tdlib/actions/<domain>.ts` and bind through the API object/`apps/desktop/src/main/telegram/tdlib/index.ts`; implement `packages/mock-adapter/src/index.ts` and the shared rule in `packages/mock-session/src/` when browser preview needs it; mirror the handler in `apps/desktop/src/renderer/src/lib/preview/index.ts` (and its sibling `apps/desktop/src/renderer/src/lib/preview/ui.ts`).
+
+- IPC side effects: in `apps/desktop/src/main/ipc/handlers.ts` apply-then-persist where the effect can fail (`storage:setLimit` trims before storing; `downloads:setAuto` writes TDLib then `ui.db`; `shortcuts:set` registers before persisting; `network:set`/`proxy:set` apply before `SettingsStore`).
+  Use `onSettingsChange`/`onThemeChange`/`onBadgeChange`/`onMediaCleared` callbacks in `apps/desktop/src/main/index.ts` to publish `evt:settings`/`evt:theme`/`evt:mediaCleared`; read local prefs on demand, not from a second cache.
+
+- Renderer: new section → add to `SectionKey`/`SECTIONS` in `apps/desktop/src/renderer/src/screens/SettingsWindow.tsx`, add an `ICONS` entry in `apps/desktop/src/renderer/src/components/settings/SettingsNav.tsx`, and add the render branch.
+  New row → build the panel under `apps/desktop/src/renderer/src/components/settings/` with `SettingsGroup`/`SettingsRow`/`SettingsSelect`/`Switch`, calling `invoke` for reads/writes and waiting for the first read before painting controls. Shell consumer changes → subscribe in `apps/desktop/src/renderer/src/App.tsx` and add store state/slice as with `sendKey`/`messageTextSize`; theme changes must repaint every native window via `applyTheme` in `apps/desktop/src/main/index.ts`.
+
+- Window lifecycle/tests: keep `apps/desktop/src/main/settings-window.ts` single-instance and unowned; any new surface showing account data needs explicit close wiring. For a separate window follow `add-window`. Tests/fixtures: `apps/desktop/src/main/store/lock.test.ts`, `apps/desktop/src/main/store/ui-db.test.ts`, `apps/desktop/src/main/telegram/tdlib/actions-storage.test.ts`, `apps/desktop/src/main/update.test.ts`, `apps/desktop/src/main/storage-usage.test.ts`, `apps/desktop/src/main/tray-badge.test.ts`, `apps/desktop/src/renderer/src/lib/accelerator.test.ts`, `apps/desktop/src/renderer/src/lib/storage.test.ts`, `apps/desktop/src/renderer/src/lib/sessionInfo.test.ts`; schema changes also `apps/desktop/scripts/ui-db-migration.test.ts`.
+
+## 约束与坑
+- **Ownership is the design.** Account/device-consistent state belongs to TDLib (notification scopes, privacy, profile, 2FA, sessions, sticker sets, cache); local app preferences belong in `ui.db` (`app_settings` via `apps/desktop/src/main/store/prefs.ts` or a domain store); `settings.json` keeps only what must exist before any window (proxy incl. DPAPI-sealed secret, `preferIpv6`); the OS is authoritative for the login item and global shortcut registration. Do not duplicate one setting across owners.
+
+- **ui.db write/read rules.** All `node:sqlite` stays in `apps/desktop/src/main/store/ui-db.ts`; DELETE journaling is deliberate (no persistent WAL sidecars); every write goes through `UiDatabase.write` so `SQLITE_READONLY` reconnects and retries once — do not call `db.prepare(...).run` directly. Read preferences on demand instead of caching; absent/corrupt stored rows must fall back to the documented default (`safeParse` in `apps/desktop/src/main/store/prefs.ts` and `apps/desktop/src/main/store/lock.ts`).
+
+- **Local lock is not 2FA.** The PIN is 4–8 digits and stored only as a scrypt hash in `ui.db`; no PIN appears in DTOs or `LockController`. `lock:set` requires `currentPin` to change/disable; 5 failures block 30 s. If enabled at startup the app starts locked; auto-lock ticks `powerMonitor.getSystemIdleTime()` every 30 s and locks on `lock-screen`/`suspend`. Locking closes settings/viewer/instant-view/Mini App/report and publishes `evt:lock`, while the signed-in shell stays covered by `LockScreen` (Esc disabled). A failed `lock:get` read must leave the app unlocked.
+
+- **Secrets are write-only or masked.** 2FA `password:set` carries the value once; answers are only `PasswordState` (the recovery-email flow is deliberately out of scope). Proxy secrets cross IPC as `MASK` and are sealed with `safeStorage`; never return a stored secret.
+
+- **Screenshot and shortcuts have specific owners.** Screenshot crop happens in `apps/desktop/src/renderer/src/screens/ScreenshotOverlay.tsx` on canvas using `naturalWidth / innerWidth`; main only captures/writes clipboard + file (`apps/desktop/src/main/screenshot.ts`), never `nativeImage.crop`. The shortcut pair (`唤出主窗口`, `截图`) goes through `applyShortcuts`, which rejects equal/occupied accelerators and restores both old keys before persisting; startup falls back stored → default → off. Shortcut capture uses a capture-phase keydown listener to beat Esc.
+
+- **TDLib owns the cache; deletion invalidates URLs.** `storage:get` reads exact `getStorageStatistics` plus fast database size; clear/trim uses `optimizeStorage` with the `file_types` table in `apps/desktop/src/main/telegram/tdlib/actions/storage.ts`, returns a fresh read, and deletion triggers `evt:mediaCleared` (shell clears cached `wx-media://`; viewer reloads). `缓存上限`/自动下载 presets live locally in `ui.db` but are replayed once per signed-in account (`applyCacheLimit`, `applyAutoDownload`); `media_cache` stays unused.
+
+- **About never installs.** `update:check` reads only GitHub `/releases/latest` with a 12 s timeout and semver compare; a 404 means no release, 403/429 is rate-limited; `update:open` opens the release page in the external browser. No updater, download or persisted update state.
+
+- **Settings window is independent.** It is not parented; shell close, 退出登录, `before-quit` and local lock explicitly close it, while its own ×/Esc close only this window. All theme surfaces must repaint together (`applyTheme`/`evt:theme`); wait for the first read before drawing controls so `Switch` never animates a guessed default.
+
+## 验证
+- Pure tests: `pnpm vitest run apps/desktop/src/main/store/ui-db.test.ts apps/desktop/src/main/store/lock.test.ts apps/desktop/src/main/telegram/tdlib/actions-storage.test.ts apps/desktop/src/main/update.test.ts apps/desktop/src/main/storage-usage.test.ts apps/desktop/src/main/tray-badge.test.ts apps/desktop/src/renderer/src/lib/accelerator.test.ts apps/desktop/src/renderer/src/lib/storage.test.ts`.
+
+- Types/storage: `pnpm typecheck`; `cd apps/desktop; pnpm ui:db-check` (headless `node:sqlite` schema/reopen checks).
+
+- Mock/manual: `pwsh apps/desktop/scripts/launch-detached.ps1 -Mock`; open 设置 from `AppMenu`. Verify general changes survive close/reopen, 桌面通知/角标未读数 affect delivery/tray, 本地锁 closes auxiliary windows and covers the shell until unlock, a conflicting shortcut keeps the old pair, 清理缓存 empties visible media, and 关于 → 检查更新 handles offline/no-release. `cd apps/desktop; pnpm web` previews layout at `/#settings` but not Electron/OS effects. Packaged-only 开机自启 and real-TDLib account settings need a packaged/test-DC check. `pnpm verify` is the final gate.

@@ -1,7 +1,9 @@
 # AGENTS.md — packages/protocol
 
-Scope: the IPC contract shared by main, preload and renderer. Read the root
-`../../CLAUDE.md` first; this file only adds what is specific to this package.
+Scope: the IPC contract shared by main, preload and renderer. Start with the root
+`../../CLAUDE.md` routing protocol and `pnpm where "<query>"`; read the matching
+`docs/agent/features/*.md` card and the relevant rule below. This file only adds what is
+specific to this package.
 
 ## What belongs here
 

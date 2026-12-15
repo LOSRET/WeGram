@@ -1,0 +1,67 @@
+---
+title: Transcript and message list (聊天记录与消息列表)
+aliases: 聊天记录, 消息列表, 消息气泡, 虚拟滚动, 聊天窗口, 聊天面板, 已读回执, 未读, 未读分隔线, 日期分隔线, 历史消息, 加载更早的消息, 定位到聊天位置, 置顶消息, 评论, 消息菜单, transcript, message list, virtualized messages, history paging, read receipts, MessageList, MessageRow, useChatHistory, messages:history, messages:around, messages:newer, evt:messages
+recipes: add-ui-feature, add-protocol-field, add-ipc-command
+---
+
+# Transcript and message list
+
+The chat pane draws a virtualised, row-based transcript over the store's single message window.
+History, anchor restoration, paging, read markers and row presentation have separate owners; message actions are covered in `docs/agent/features/composer-sending.md` except where a row gesture enters them.
+
+## 先看哪里
+
+- Start at `apps/desktop/src/renderer/src/components/chat-pane/index.tsx`: it chooses placeholders versus `MessageList`, keeps `PinnedBar` outside the scroller, wires `createMessageActions`, reports seen rows via `useMarkRead`, and mounts `ChatInfoPanel` / `CommentPanel` as overlays.
+  Guards such as `anchorKnown`, `transcriptStale` and `topicsOpen` decide whether rows mount.
+- Read `apps/desktop/src/renderer/src/components/message-list/index.tsx`: `groupMessages` folds album items into rows, `useVirtualizer` counts rows, and each slot renders `Divider` (day / unread) plus memoised `MessageRow`.
+  Sub-owners in that directory are `rows`, `unread`, `seen`, `unreadBelow` and the scroll/visibility hooks.
+- Read history under `apps/desktop/src/renderer/src/components/chat-pane/useChatHistory.ts` and `apps/desktop/src/renderer/src/components/chat-pane/history`: `readFirstPage` resolves anchor/unread target and may call `messages:around`; `usePaging` loads older/newer;
+  `usePrefetchOlder` buffers a speculative older page; `useLocateRequest` consumes one locate request.
+  `apps/desktop/src/renderer/src/lib/anchoredWindow.ts` (`loadLatestWindow`) replaces a has-newer window with the newest page.
+- Follow the wire path: `packages/protocol/src/dto.ts` (`messageSchema`), `packages/protocol/src/message-ops.ts` (`MessageOp`), `packages/protocol/src/events.ts` (`evt:messages`), `packages/protocol/src/channels.ts` (`messages:history`, `messages:around`, `messages:newer`, `messages:read`, `messages:properties`, `messages:transcribe`).
+  `packages/adapter-contract/src/adapter.ts` -> TDLib `apps/desktop/src/main/telegram/tdlib/actions/history.ts`, `apps/desktop/src/main/telegram/tdlib/map/message.ts`, `apps/desktop/src/main/telegram/tdlib/updates.ts` or mock `packages/mock-adapter/src/history.ts`, `packages/mock-adapter/src/transcript.ts`, `packages/mock-adapter/src/effects.ts`, `packages/mock-adapter/src/edits.ts`, `packages/mock-adapter/src/polls.ts`; shared fake paging/read rules live in `packages/mock-session/src/paging.ts` and `packages/mock-session/src/read.ts`.
+- Watch store and scroll ownership together: `apps/desktop/src/renderer/src/store/slices/messages.ts` and `apps/desktop/src/renderer/src/store/reducers.ts` apply pages and live ops; `apps/desktop/src/renderer/src/App.tsx` feeds `evt:messages` and gap resync.
+  `apps/desktop/src/renderer/src/lib/useAnchoredScroll.ts`, `apps/desktop/src/renderer/src/lib/scrollGeometry.ts`, `apps/desktop/src/renderer/src/lib/jumpSettle.ts` and the hooks under `apps/desktop/src/renderer/src/components/message-list` (`useInitialPosition`, `usePrependRestore`, `useAnchorSave`, `useLandingSave`, `useJumpToLatest`, `useLocateScroll`, `useViewportSeen`, `scroller`) own timing and geometry.
+
+## 改动落点
+
+- **Protocol:** add a new row/content field to `packages/protocol/src/dto.ts` (`messageSchema`) and its patch shape to `packages/protocol/src/message-ops.ts`; new history/read/properties commands go into `packages/protocol/src/channels.ts` first. `evt:messages` stays an op stream.
+  The renderer never learns TDLib JSON shapes; mapping belongs in `apps/desktop/src/main/telegram/tdlib/map/message.ts` and the content/rich/entity/poll mappers beside it.
+- **Adapter seam and fakes:** add methods to `packages/adapter-contract/src/adapter.ts` and implement them in both adapters.
+  TDLib history calls live in `apps/desktop/src/main/telegram/tdlib/actions/history.ts` (`history`, `historyAround`, `historyNewer`, with private helper `fetchNewerThan`) and are bound as adapter methods by `apps/desktop/src/main/telegram/tdlib/index.ts`; edit/poll/read/pin updates that change rows are mapped in `apps/desktop/src/main/telegram/tdlib/updates.ts` to `MessageOp`s.
+  Mirror in `packages/mock-adapter/src/history.ts`, `packages/mock-adapter/src/transcript.ts`, `packages/mock-adapter/src/effects.ts` and `packages/mock-adapter/src/edits.ts`; pure ordered paging/read rules belong in `packages/mock-session/src/paging.ts` and `packages/mock-session/src/read.ts`, never reimplemented in each fake.
+- **Main IPC and persistence:** `apps/desktop/src/main/ipc/handlers.ts` exposes `messages:history` / `around` / `newer` / `read` / `properties` / `transcribe` and anchors through `ui:saveAnchor` / `ui:getAnchor`;
+  `apps/desktop/src/main/store/ui-db.ts` owns the `chat_ui_state` and `topic_ui_state` anchor columns (account-scoped). Window handoff for `定位到聊天位置` is the `evt:locate` subscription in `apps/desktop/src/renderer/src/App.tsx`; `useLocateRequest` spends the request once.
+- **Renderer pure rules and store:** keep message semantics out of React. `apps/desktop/src/renderer/src/components/message-list/rows.ts` (album grouping, stable `a:<albumId>` keys), `unread` (landing and paging targets), `seen` / `unreadBelow` (seen and buoy arithmetic) and `scroller` (programmatic-scroll notification) are pure and tested,
+  as are `apps/desktop/src/renderer/src/lib/scrollGeometry.ts`, `apps/desktop/src/renderer/src/lib/jumpSettle.ts`, `apps/desktop/src/renderer/src/lib/history.ts` (`emptyPageIsHistory`), `apps/desktop/src/renderer/src/lib/readGate.ts` and `apps/desktop/src/renderer/src/lib/topics.ts` (`transcriptReadMarkers`).
+  `apps/desktop/src/renderer/src/store/reducers.ts` owns `reduceOps`, `splitOpsForWindow`, `appendNewerMessages`, `hasReplayableOps`; `apps/desktop/src/renderer/src/store/slices/messages.ts` owns cache creation, pending-op replay and buffer invalidation.
+- **Renderer composition and rows:** `apps/desktop/src/renderer/src/components/chat-pane/index.tsx` composes `ChatHeader`, `PinnedBar`, `MessageList`, `Composer` and overlays.
+  History/timing changes belong in `useChatHistory`, the `apps/desktop/src/renderer/src/components/chat-pane/history` modules or a dedicated scroll hook under `apps/desktop/src/renderer/src/components/message-list`, not inline in `MessageList`.
+  Row appearance belongs in `apps/desktop/src/renderer/src/components/message-list/MessageRow.tsx` and focused children in the same directory (`Divider`, `RichMessage`, `AlbumBubble`, `PollBubble`, `ContactCard`, `InlineButtons`, `LinkPreviewCard`, `CommentBar`, `ChannelMeta`, `PremiumStickerEffect`); text entities render through `RichText` in `apps/desktop/src/renderer/src/components/RichText.tsx`.
+  `apps/desktop/src/renderer/src/components/chat-pane/PinnedBar.tsx` / `apps/desktop/src/renderer/src/components/chat-pane/usePinnedMessage.ts` own pin fetch and locate; `apps/desktop/src/renderer/src/components/chat-pane/topics` owns forum topics.
+- **Tests and fixtures:** pure tests sit beside these rules in `apps/desktop/src/renderer/src/components/message-list` (`rows`, `messageList`), `apps/desktop/src/renderer/src/lib` (`history`, `readGate`, `scrollGeometry`, `jumpSettle`), `apps/desktop/src/renderer/src/store/reducers.test.ts`, `packages/mock-session/src` (`paging`, `read`), `apps/desktop/src/main/telegram/tdlib/actions.test.ts` and `apps/desktop/src/main/telegram/tdlib/map/message.test.ts`.
+  `apps/desktop/scripts/style-contract.test.ts` pins layout thresholds where relevant; fixtures belong in `packages/mock-fixtures`, not in components.
+
+## 约束与坑
+
+- **Cache creation is guarded.** `messagesByChat[chatId]` may be created only by `setHistory` / `prependHistory`.
+  `applyMessageOps` for an unloaded chat queues replayable ops in `pendingOps[chatId]` (read-only batches skipped, capped at 200) and `setHistory` replays them; creating an empty entry on a read receipt makes `ChatPane` believe the first page is cached and the chat opens empty forever.
+- **An empty first page is usually a cold TDLib cache.** `readFirstPage` checks `emptyPageIsHistory` against the chat's (or topic's) `lastMessageAt`; a message-bearing chat that answers empty throws `ColdCacheError`, `useChatHistory` retries three times at 800 ms and leaves the entry absent if still cold.
+  A failed fetch gets one quiet retry at 1.5 s. A real empty chat (no `lastMessageAt`) still caches its page. Never "fix" a blank transcript by caching `[]`.
+- **TDLib history is anchored and exclusive.** `getChatHistory` excludes `from_message_id`; `apps/desktop/src/main/telegram/tdlib/actions/history.ts` sets the first anchor to newest id + 1 and filters later rounds to `< oldest`;
+  short local answers are topped up up to three rounds and only an empty round proves exhaustion. `messages:around` merges the anchor via `getMessage`, older via `history`, and newer via negative-offset `getChatHistory`; `hasNewer` means live arrivals must not be spliced under the window's last row.
+  Newer rows are queued/deferred until `appendNewer` reaches them or a newest-page reload happens.
+- **Landing is decided before `MessageList` mounts.** `useChatHistory` resets `stateKey = chatId:topicId` while rendering (never in an effect) so a cached chat cannot mount with the old chat's `anchorKnown`.
+  Priority is locate request, else saved row at/after the read boundary, else the unread divider, else newest. A target older than the newest page triggers `messages:around`; if that row disappeared, fall back to the newest page. An unread block shorter than the viewport clamps at the bottom on purpose so the divider remains visible.
+- **Scroll timing is measured geometry, not scroll events or rAF alone.** `useAnchoredScroll` derives the stick-to-bottom pin from `readScrollPin` through `ResizeObserver`s; `useInitialPosition` corrects `scrollToIndex` estimates against the target DOM row and always has timeout safety nets (no visibility solely from rAF).
+  `usePrependRestore` needs two stages: rough height-delta compensation for a few frames, then exact anchor-row offset correction; wait at most 15 s for an older page and always `resyncScroller()` after programmatic `scrollTop` writes or `@tanstack/react-virtual` paints the wrong slice. `useJumpToLatest` stays unpinned until the move lands or a wheel/drag/key takes over.
+- **Read reporting follows the viewport.** `useViewportSeen` reports the newest row whose top edge is inside the viewport; `apps/desktop/src/renderer/src/components/chat-pane/useMarkRead.ts` debounces `messages:read` by 350 ms and sends only when `mayMarkRead` sees a seen id + visible document + focused window (`apps/desktop/src/renderer/src/lib/readGate.ts`).
+  The unread divider uses the snapshot taken by `activateChat` at open, not the live marker; the buoy count is derived from the live marker and rows below the viewport, never accumulated arrivals. Topic reads and receipts use `topicUnreadMarker` / `transcriptReadMarkers`, not the general chat marker.
+- **Rows are not messages one-to-one.** `groupMessages` folds only adjacent photo/video messages with the same `albumId` and sender into `a:<albumId>` rows (2-10 items); single messages use `m:<id>`. Keep the row key stable across a prepend (an album's first message id is not stable). `MessageRow` is memoised on message identity; keep callbacks stable.
+  `PinnedBar` is a sibling outside the virtualised scroller. `CommentBar` is a channel-post feature decided from `interaction` + `isCommentablePost(chat)`, not every row with `reply_info`; a zero-comment thread still renders `写评论`. Reactions are display-only chips; do not add a picker. Voice transcription arrives as a `replace` content update, never poll `messages:transcribe`.
+
+## 验证
+
+- Pure/narrow tests: `pnpm vitest run packages/mock-session/src/paging.test.ts packages/mock-session/src/read.test.ts apps/desktop/src/renderer/src/store/reducers.test.ts apps/desktop/src/renderer/src/store/useAppStore.test.ts apps/desktop/src/renderer/src/lib/history.test.ts apps/desktop/src/renderer/src/lib/readGate.test.ts apps/desktop/src/renderer/src/lib/scrollGeometry.test.ts apps/desktop/src/renderer/src/lib/jumpSettle.test.ts apps/desktop/src/renderer/src/components/message-list/rows.test.ts apps/desktop/src/renderer/src/components/message-list/messageList.test.ts apps/desktop/src/main/telegram/tdlib/actions.test.ts apps/desktop/src/main/telegram/tdlib/map/message.test.ts`.
+- UI/mock check: `cd apps/desktop; pnpm web` including `?perf=1` for the anchored-row drift panel, then `pwsh apps/desktop/scripts/launch-detached.ps1 -Mock` for real Electron scroll/media behaviour. Check a chat with unread history opens on the divider, leaving mid-history restores that row, scrolling up prefetches without a jump, an anchored deep window extends with `messages:newer`, the buoy reaches the newest page, receipts clear row by row, and topic/comments/pins stay isolated. Do not use the browser preview to sign off virtualisation or scroll timing.
+- Real adapter writes belong on test DCs (`pnpm tdlib:test-dc`, `pnpm tdlib:test-dc:media`); read-only `pnpm tdlib:smoke` covers history paging. `pnpm verify` is the final gate.
