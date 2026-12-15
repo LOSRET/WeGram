@@ -29,6 +29,8 @@ interface PopupCardProps {
   initial: PopupPosition
   onClose: () => void
   children: ReactNode
+  /** Extra class for a caller-owned popover skin (the profile sheet's 更多 menu). */
+  className?: string
 }
 
 /**
@@ -43,7 +45,14 @@ interface PopupCardProps {
  * the wrong rectangle. As a direct child of the body the clamp below is the
  * viewport's, which is what the numbers are compared against.
  */
-function PopupCard({ compute, placementKey, initial, onClose, children }: PopupCardProps) {
+function PopupCard({
+  compute,
+  placementKey,
+  initial,
+  onClose,
+  className,
+  children,
+}: PopupCardProps) {
   const ref = useRef<HTMLDivElement | null>(null)
   const computeRef = useRef(compute)
   computeRef.current = compute
@@ -119,7 +128,7 @@ function PopupCard({ compute, placementKey, initial, onClose, children }: PopupC
   return createPortal(
     <div
       ref={ref}
-      className="wx-context-menu"
+      className={className ? `wx-context-menu ${className}` : 'wx-context-menu'}
       style={{ left: pos.left, top: pos.top }}
       onPointerDown={(event) => event.stopPropagation()}
       role="menu"
@@ -162,6 +171,8 @@ interface AnchoredPopupProps {
   placement?: PopupPlacement
   onClose: () => void
   children: ReactNode
+  /** Extra class for a caller-owned popover skin. */
+  className?: string
 }
 
 /**
@@ -170,7 +181,13 @@ interface AnchoredPopupProps {
  * The alternative — `x: rect.right - 232` — is what the call sites used to do,
  * with a constant that matched no stylesheet value.
  */
-export function AnchoredPopup({ anchor, placement, onClose, children }: AnchoredPopupProps) {
+export function AnchoredPopup({
+  anchor,
+  placement,
+  onClose,
+  className,
+  children,
+}: AnchoredPopupProps) {
   const key = [
     anchor.left,
     anchor.right,
@@ -187,6 +204,7 @@ export function AnchoredPopup({ anchor, placement, onClose, children }: Anchored
       initial={{ left: anchor.left, top: anchor.bottom }}
       compute={(size) => placeAgainstAnchor(anchor, size, placement ?? {}, viewport())}
       onClose={onClose}
+      className={className}
     >
       {children}
     </PopupCard>

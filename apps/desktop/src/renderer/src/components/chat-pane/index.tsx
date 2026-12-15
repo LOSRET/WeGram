@@ -755,6 +755,7 @@ export function ChatPane() {
 
       {profileUserId !== null ? (
         <ProfileCard
+          key={profileUserId}
           userId={profileUserId}
           {...(activeChatId === null ? {} : { chatId: activeChatId })}
           onClose={() => setProfileUserId(null)}

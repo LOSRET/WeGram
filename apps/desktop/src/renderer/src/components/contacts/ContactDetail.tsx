@@ -121,8 +121,10 @@ export function ContactDetail({ contact, onOpenChat, onUnavailable }: ContactDet
 
       {profileOpen ? (
         <ProfileCard
+          key={contact.userId}
           userId={contact.userId}
           onOpenChat={(userId) => onOpenChat({ ...contact, userId })}
+          onUnavailable={onUnavailable}
           onClose={() => setProfileOpen(false)}
         />
       ) : null}

@@ -1,124 +1,443 @@
 /* ==========================================================================
-   资料卡 (the person card, P1): the sheet a private chat's title and the
-   通讯录 card's 更多资料 open. It reuses the shell's .wx-modal geometry and adds
-   only the rows; every colour comes from tokens.css.
+   资料卡 (the person card): the Telegram-style sheet opened by a private chat's
+   title, a message avatar, a member face and 通讯录's 更多资料 (design doc §9.9).
+   It reuses the shell's .wx-modal backdrop and adds its own paper surface. Every
+   colour comes from tokens.css.
    ========================================================================== */
 
 .wx-profile {
-  width: 340px;
-  padding: 16px 18px 18px;
-  gap: 12px;
-}
-
-.wx-profile__head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.wx-profile__heading {
-  margin: 0;
-  font-size: 14px;
-  font-weight: 500;
+  position: relative;
+  width: min(456px, calc(100vw - 32px));
+  max-height: min(760px, calc(100vh - 48px));
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+  border-radius: 16px;
+  background: var(--wx-profile-surface);
+  box-shadow: var(--wx-profile-shadow);
   color: var(--wx-text);
 }
 
+/* The sheet scrolls internally; the close button and the portalled 更多 menu stay
+   outside that scroller so neither ever scrolls away with the rows. */
+.wx-profile__scroll {
+  max-height: min(760px, calc(100vh - 48px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--wx-scrollbar-thumb) transparent;
+  padding-bottom: 6px;
+}
+
 .wx-profile__close {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  z-index: 5;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   border: none;
-  background: none;
-  padding: 0 2px;
-  font-size: 18px;
-  line-height: 1;
-  color: var(--wx-text-tertiary);
-  cursor: pointer;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--wx-profile-icon);
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+.wx-profile__close:hover {
+  background: var(--wx-profile-row-hover);
+  color: var(--wx-text);
+}
+
+.wx-profile button:focus-visible,
+.wx-profile-menu button:focus-visible {
+  outline: 2px solid var(--wx-profile-accent);
+  outline-offset: 2px;
+}
+
+.wx-profile__sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ---------- Hero ---------- */
+
+.wx-profile__head {
+  padding: 30px 54px 0;
 }
 
 .wx-profile__identity {
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 12px;
+  min-width: 0;
+  text-align: center;
 }
 
-/* The avatar box owns its own geometry (Avatar's rule); only its size is here. */
+/* Avatar's own box is the positioned element; only its size/shape changes. */
 .wx-profile__avatar {
-  width: 52px;
-  height: 52px;
-  border-radius: 6px;
+  width: 96px;
+  height: 96px;
+  flex: 0 0 96px;
+  border-radius: 50%;
+  font-size: 30px;
+  font-weight: 600;
+  letter-spacing: 0;
 }
 
 .wx-profile__names {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   min-width: 0;
+  max-width: 100%;
 }
 
 .wx-profile__name {
-  margin: 0;
-  font-size: 15px;
-  font-weight: 500;
+  margin: 14px 0 0;
+  max-width: 100%;
+  font-size: 19px;
+  line-height: 1.3;
+  font-weight: 600;
+  letter-spacing: -0.01em;
   color: var(--wx-text);
+  overflow-wrap: anywhere;
+}
+
+.wx-profile__status {
+  margin: 4px 0 0;
+  min-height: 18px;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--wx-profile-secondary);
+}
+
+/* ---------- Four action tiles ---------- */
+
+.wx-profile__actions {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  padding: 16px 14px;
+}
+
+.wx-profile__tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  height: 66px;
+  padding: 8px 4px;
+  border: 1px solid var(--wx-profile-tile-line);
+  border-radius: 11px;
+  background: var(--wx-profile-tile);
+  color: var(--wx-profile-icon);
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+}
+
+.wx-profile__tile:hover:not(:disabled) {
+  background: var(--wx-profile-tile-hover);
+  color: var(--wx-text);
+}
+
+.wx-profile__tile--active {
+  background: var(--wx-profile-tile-active);
+  border-color: var(--wx-profile-tile-active-line);
+}
+
+.wx-profile__tile--active .wx-profile__tile-icon {
+  color: var(--wx-profile-accent);
+}
+
+.wx-profile__tile:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.wx-profile__tile-icon {
+  flex: none;
+  width: 22px;
+  height: 22px;
+}
+
+.wx-profile__tile-label {
+  max-width: 100%;
   overflow: hidden;
+  font-size: 12px;
+  line-height: 1.2;
+  color: var(--wx-text);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.wx-profile__handle {
-  margin: 2px 0 0;
-  font-size: 12px;
-  color: var(--wx-text-tertiary);
-}
+/* ---------- Details ---------- */
 
-.wx-profile__rule {
-  height: 1px;
-  background: var(--wx-divider);
+.wx-profile__details {
+  display: flex;
+  flex-direction: column;
 }
 
 .wx-profile__section {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  padding: 4px 8px;
+  border-top: 1px solid var(--wx-profile-divider);
 }
 
 .wx-profile__row {
   display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  width: 100%;
+  padding: 11px 10px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--wx-text);
+  font: inherit;
+  text-align: left;
+}
+
+.wx-profile__row--button {
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.wx-profile__row--button:hover:not(:disabled) {
+  background: var(--wx-profile-row-hover);
+}
+
+.wx-profile__row--button:focus-visible {
+  outline-offset: -2px;
+}
+
+.wx-profile__row--button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.wx-profile__row-icon {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  margin-top: -1px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--wx-profile-icon);
+}
+
+.wx-profile__row-icon svg {
+  display: block;
+}
+
+.wx-profile__row-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
   align-items: baseline;
-  gap: 12px;
-  font-size: 13px;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.wx-profile__row--stack .wx-profile__row-body {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
 }
 
 .wx-profile__label {
   flex: none;
-  width: 56px;
-  color: var(--wx-text-secondary);
+  color: var(--wx-profile-secondary);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 20px;
+  white-space: nowrap;
 }
 
 .wx-profile__value {
-  flex: 1;
   min-width: 0;
   color: var(--wx-text);
-  word-break: break-word;
+  font-size: 14px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 
-/*
-   机器人 (design doc §8.3): a bot's command list is a column of rows, so the
-   label stays at the top and the list takes the value column. It scrolls like
-   共同群聊 — a bot may publish twenty commands — and the command itself keeps
-   the link colour the composer's "/" list uses.
-*/
-.wx-profile__row--stack {
-  align-items: flex-start;
+.wx-profile__value--muted {
+  color: var(--wx-profile-secondary);
 }
 
-.wx-profile__commands {
+.wx-profile__value--accent {
+  color: var(--wx-profile-accent);
+  font-weight: 500;
+}
+
+.wx-profile__bio {
+  display: block;
+  width: 100%;
+  white-space: pre-wrap;
+}
+
+.wx-profile__row-chevron {
+  flex: none;
+  margin-top: 4px;
+  color: var(--wx-profile-secondary);
+  transition: transform 160ms ease;
+}
+
+.wx-profile__row-chevron--open {
+  transform: rotate(90deg);
+}
+
+/* ---------- 备注 editor ---------- */
+
+.wx-profile__note-editor {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  width: 100%;
+  margin-top: 4px;
+}
+
+.wx-profile__note-input {
   flex: 1;
-  min-width: 0;
+  min-width: 120px;
+  height: 32px;
+  padding: 0 9px;
+  border: 1px solid var(--wx-profile-input-line);
+  border-radius: 7px;
+  background: var(--wx-profile-input-bg);
+  font: inherit;
+  font-size: 13px;
+  color: var(--wx-text);
+}
+
+.wx-profile__note-input::placeholder {
+  color: var(--wx-profile-secondary);
+}
+
+.wx-profile__note-input:focus-visible {
+  outline: 2px solid var(--wx-profile-accent);
+  outline-offset: 1px;
+}
+
+.wx-profile__link {
+  flex: none;
+  padding: 4px 6px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--wx-profile-accent);
+  font-size: 13px;
+  line-height: 20px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.wx-profile__link:hover:not(:disabled) {
+  background: var(--wx-profile-row-hover);
+}
+
+.wx-profile__link--quiet {
+  color: var(--wx-profile-secondary);
+}
+
+.wx-profile__link:disabled {
+  opacity: 0.55;
+  color: var(--wx-profile-secondary);
+  cursor: default;
+}
+
+/* ---------- 共同群聊 ---------- */
+
+.wx-profile__common {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  max-height: 168px;
+  max-height: 180px;
+  margin: -2px 0 4px 44px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.wx-profile__chat {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wx-profile__chat:hover {
+  background: var(--wx-profile-row-hover);
+}
+
+.wx-profile__chat:focus-visible {
+  outline-offset: -2px;
+}
+
+.wx-profile__chat-avatar {
+  width: 28px;
+  height: 28px;
+  flex: 0 0 28px;
+  border-radius: 50%;
+  font-size: 11px;
+  letter-spacing: 0;
+}
+
+.wx-profile__chat-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 13px;
+  color: var(--wx-text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wx-profile__chat-chevron {
+  flex: none;
+  color: var(--wx-profile-secondary);
+}
+
+/* ---------- Bot commands ---------- */
+
+.wx-profile__commands {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: 100%;
+  max-height: 170px;
   margin: 0;
   padding: 0;
   list-style: none;
   overflow-y: auto;
-  /* A popover-style thin bar, like 共同群聊. */
   scrollbar-width: thin;
 }
 
@@ -134,149 +453,281 @@
   flex: none;
   font-family: Consolas, 'Courier New', monospace;
   font-size: 12px;
-  color: var(--wx-link);
+  color: var(--wx-profile-accent);
 }
 
 .wx-profile__command-text {
   min-width: 0;
-  color: var(--wx-text-secondary);
+  color: var(--wx-text);
   word-break: break-word;
 }
 
-.wx-profile__link {
-  flex: 1;
-  min-width: 0;
-  padding: 0;
-  border: none;
-  background: none;
-  font-size: 13px;
-  text-align: left;
-  color: var(--wx-link);
-  cursor: pointer;
-}
+/* ---------- Bottom action list ---------- */
 
-.wx-profile__link:disabled {
-  color: var(--wx-text-disabled);
-  cursor: default;
-}
-
-.wx-profile__note-editor {
-  display: flex;
-  flex: 1;
-  min-width: 0;
-  align-items: center;
-  gap: 8px;
-}
-
-.wx-profile__note-input {
-  flex: 1;
-  min-width: 0;
-  padding: 3px 6px;
-  border: 1px solid var(--wx-field-line);
-  border-radius: 4px;
-  background: var(--wx-elevated);
-  font: inherit;
-  font-size: 13px;
-  color: var(--wx-text);
-}
-
-.wx-profile__note-input:focus {
-  outline: none;
-  border-color: var(--wx-brand);
-}
-
-.wx-profile__actions {
+.wx-profile__action-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-}
-
-.wx-profile__primary {
-  height: 32px;
-  border: none;
-  border-radius: 4px;
-  background: var(--wx-brand);
-  color: var(--wx-text-on-brand);
-  font-size: 13px;
-  cursor: pointer;
-}
-
-.wx-profile__primary:hover {
-  background: var(--wx-brand-active);
+  margin-top: 2px;
+  padding: 4px 8px 6px;
+  border-top: 1px solid var(--wx-profile-divider);
 }
 
 .wx-profile__action {
-  height: 30px;
-  border: 1px solid var(--wx-line-strong);
-  border-radius: 4px;
-  background: var(--wx-elevated);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 44px;
+  padding: 10px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
   color: var(--wx-text);
-  font-size: 13px;
+  font: inherit;
+  font-size: 14px;
+  line-height: 20px;
+  text-align: left;
   cursor: pointer;
+  transition: background-color 120ms ease;
 }
 
-.wx-profile__action:hover {
-  background: var(--wx-row-hover);
+.wx-profile__action svg {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  color: var(--wx-profile-icon);
+}
+
+.wx-profile__action:hover:not(:disabled) {
+  background: var(--wx-profile-row-hover);
+}
+
+.wx-profile__action:focus-visible {
+  outline-offset: -2px;
 }
 
 .wx-profile__action--danger {
-  color: var(--wx-danger);
+  color: var(--wx-profile-danger);
+}
+
+.wx-profile__action--danger svg {
+  color: inherit;
 }
 
 .wx-profile__action:disabled {
-  color: var(--wx-text-disabled);
+  opacity: 0.5;
   cursor: default;
 }
 
-.wx-profile__loading {
-  padding: 12px 0;
-  font-size: 13px;
-  color: var(--wx-text-secondary);
-}
+/* ---------- Loading / empty ---------- */
 
-/* 共同群聊: the rows the count opens. On demand and scrollable, so a person who
-   shares twenty groups does not push the card past the window. */
-.wx-profile__common {
-  display: flex;
-  flex-direction: column;
-  max-height: 168px;
-  overflow-y: auto;
-  /* A popover-style thin bar; the card is not a virtualised pane. */
-  scrollbar-width: thin;
-}
-
-.wx-profile__chat {
+.wx-profile__state {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 5px 2px;
+  justify-content: center;
+  min-height: 260px;
+  padding: 60px 24px;
+  font-size: 13px;
+  color: var(--wx-profile-secondary);
+}
+
+.wx-profile__loading {
+  padding: 10px 0;
+  font-size: 13px;
+  color: var(--wx-profile-secondary);
+}
+
+.wx-profile__loading--inline {
+  margin: 0;
+  padding: 7px 10px 10px 44px;
+}
+
+/* ---------- 更多 menu (portalled .wx-context-menu skin) ---------- */
+
+.wx-profile__scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  border-radius: inherit;
+  background: transparent;
+}
+
+.wx-context-menu.wx-profile-menu {
+  width: 236px;
+  min-width: 0;
+  padding: 6px;
+  gap: 0;
+  border: 1px solid var(--wx-profile-menu-line);
+  border-radius: 14px;
+  background: var(--wx-profile-menu-bg);
+  box-shadow: var(--wx-profile-menu-shadow);
+  transform-origin: top right;
+  animation: wx-profile-menu-in 130ms ease-out;
+}
+
+.wx-profile__menu-group {
+  display: flex;
+  flex-direction: column;
+}
+
+.wx-profile__menu-sep {
+  height: 1px;
+  margin: 5px 6px;
+  background: var(--wx-profile-divider);
+}
+
+.wx-profile__menu-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 38px;
+  padding: 8px 10px;
   border: none;
-  border-radius: 4px;
-  background: none;
-  color: inherit;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--wx-text);
   font: inherit;
+  font-size: 14px;
+  line-height: 1.35;
   text-align: left;
+  white-space: nowrap;
   cursor: pointer;
 }
 
-.wx-profile__chat:hover {
-  background: var(--wx-row-hover);
+.wx-profile__menu-item:hover:not(:disabled),
+.wx-profile__menu-item:focus-visible {
+  background: var(--wx-profile-menu-hover);
+  color: var(--wx-text);
 }
 
-.wx-profile__chat-avatar {
-  width: 30px;
-  height: 30px;
+.wx-profile__menu-item:focus-visible {
+  outline-offset: -2px;
+}
+
+.wx-profile__menu-item--danger {
+  color: var(--wx-profile-danger);
+}
+
+.wx-profile__menu-item:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.wx-profile__menu-icon {
   flex: none;
-  border-radius: 4px;
+  width: 20px;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--wx-profile-icon);
 }
 
-.wx-profile__chat-title {
+.wx-profile__menu-item--danger .wx-profile__menu-icon {
+  color: var(--wx-profile-danger);
+}
+
+.wx-profile__menu-label {
+  flex: 1;
   min-width: 0;
   overflow: hidden;
-  font-size: 13px;
-  color: var(--wx-text);
   text-overflow: ellipsis;
-  white-space: nowrap;
+}
+
+@keyframes wx-profile-menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* ---------- Narrow / short windows ---------- */
+
+@media (max-width: 520px) {
+  .wx-profile {
+    width: calc(100vw - 24px);
+    max-height: calc(100dvh - 24px);
+    border-radius: 14px;
+  }
+
+  .wx-profile__scroll {
+    max-height: calc(100dvh - 24px);
+  }
+
+  .wx-profile__head {
+    padding: 26px 48px 0;
+  }
+
+  .wx-profile__avatar {
+    width: 84px;
+    height: 84px;
+    flex-basis: 84px;
+    font-size: 26px;
+  }
+
+  .wx-profile__actions {
+    gap: 6px;
+    padding: 14px 10px;
+  }
+
+  .wx-profile__tile {
+    height: 62px;
+  }
+
+  .wx-profile__tile-label {
+    font-size: 11px;
+  }
+
+  .wx-profile__section {
+    padding: 4px 4px;
+  }
+}
+
+@media (max-height: 560px) {
+  .wx-profile__head {
+    padding-top: 22px;
+  }
+
+  .wx-profile__avatar {
+    width: 78px;
+    height: 78px;
+    flex-basis: 78px;
+    font-size: 24px;
+  }
+
+  .wx-profile__name {
+    margin-top: 10px;
+  }
+
+  .wx-profile__actions {
+    padding: 12px 14px;
+  }
+
+  .wx-profile__tile {
+    height: 58px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wx-profile__close,
+  .wx-profile__tile,
+  .wx-profile__row--button,
+  .wx-profile__row-chevron,
+  .wx-profile__link,
+  .wx-profile__chat,
+  .wx-profile__action,
+  .wx-profile__menu-item {
+    transition: none;
+  }
+
+  .wx-context-menu.wx-profile-menu {
+    animation: none;
+  }
 }
 
 /* 举报: Telegram's report sheet — a left-aligned title, the server's reasons as

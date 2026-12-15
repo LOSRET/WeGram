@@ -48,6 +48,7 @@ function botFixture(): Map<number, Fixture> {
     },
     messages: [],
     bot: {
+      username: 'wegram_helper',
       shortDescription: '演示机器人',
       description: '你好，我是 WeGram 助手。',
       commands: [{ command: 'start', description: '重新开始' }],
@@ -79,6 +80,7 @@ describe('createMockUsers', () => {
     await expect(users.profile({ userId: 26 })).resolves.toMatchObject({
       userId: 26,
       title: 'WeGram 助手',
+      username: 'wegram_helper',
       // A bot is never an address-book contact, and TDLib lets a bot be reported.
       isContact: false,
       canBeReported: true,

@@ -1,14 +1,29 @@
 import type { ChatSummary, UserProfile } from '@wegram/protocol'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import { formatPhone } from '../lib/format'
+import { copyText } from '../lib/clipboard'
 import { errorMessage, invoke } from '../lib/ipc'
+import type { MentionTarget } from '../lib/mention'
 import { activateChat } from '../lib/openChat'
 import { openMention } from '../lib/openMention'
+import { formatPeerStatus } from '../lib/presence'
+import { profileCapabilities } from '../lib/profileActions'
+import type { PopupAnchor } from '../lib/popupPlacement'
 import { useAppStore } from '../store/useAppStore'
-import { Avatar } from './Avatar'
+import { usePeerStatus } from './chat-pane/usePeerStatus'
 import { Modal } from './Modal'
-import { RichText } from './RichText'
+import { ProfileDetails } from './profile/ProfileDetails'
+import { ProfileHeader } from './profile/ProfileHeader'
+import { ProfileMenu, type ProfileMenuItem } from './profile/ProfileMenu'
+import {
+  AddContactIcon,
+  BlockUserIcon,
+  CloseIcon,
+  CopyIcon,
+  EditIcon,
+  ReportIcon,
+  TrashIcon,
+} from './profile/ProfileIcons'
 
 interface ProfileCardProps {
   userId: number
@@ -19,35 +34,54 @@ interface ProfileCardProps {
    */
   chatId?: number
   /**
-   * 发消息: offered only when the card was opened outside a chat (通讯录), because
-   * inside one the reader is already talking to this person.
+   * 消息 from 通讯录: the shell has to switch its 通讯录 section to 聊天 after the
+   * private chat is resolved. Cards opened inside the shell's chat section omit it
+   * and ProfileCard activates the chat itself.
    */
   onOpenChat?: (userId: number) => void
+  /** Existing shell copy for features without a backend (通话还没有接入). */
+  onUnavailable?: (label: string) => void
   onClose: () => void
 }
 
 /**
- * 资料卡: the person card behind a private chat's title and the 通讯录 card's
- * 更多资料 (design doc §9.9, P1 batch).
+ * 资料卡: the Telegram-style person sheet behind a private chat's title, a message
+ * avatar, a 聊天信息 member face and 通讯录's 更多资料.
  *
- * One `users:profile` call carries everything — identity, 简介, 备注, 共同群聊 and
- * the 联系人 flag — because the adapter maps TDLib's `user` + `userFullInfo`
- * together. 备注 is Telegram's cloud-synced note (not a local remark), and every
- * write answers the refreshed card, so the sheet never guesses.
- *
- * 共同群聊 is fetched separately, when the reader opens the row: TDLib answers a
- * page of chat summaries per call, and a card that is merely glanced at should
- * not pay for a list nobody asked to see.
+ * This component owns the data and writes: one `users:profile` read, the live
+ * `users:status` answer, 共同群聊 on demand, 备注 / 联系人 / 拉黑 / 举报 and the
+ * Mini App menu. `components/profile/` draws it. The 更多 menu only lists actions
+ * this client actually implements; screenshot-only actions with no backend are
+ * deliberately absent (design doc §9.9).
  */
-export function ProfileCard({ userId, chatId, onOpenChat, onClose }: ProfileCardProps) {
+export function ProfileCard({
+  userId,
+  chatId,
+  onOpenChat,
+  onUnavailable,
+  onClose,
+}: ProfileCardProps) {
   const userAvatars = useAppStore((state) => state.userAvatars)
+  const chats = useAppStore((state) => state.chats)
+  const archivedChats = useAppStore((state) => state.archivedChats)
+  const previewChats = useAppStore((state) => state.previewChats)
+  const closeRef = useRef(onClose)
   const [profile, setProfile] = useState<UserProfile | null>(null)
   const [busy, setBusy] = useState(false)
+  const [messageBusy, setMessageBusy] = useState(false)
+  const [muteBusy, setMuteBusy] = useState(false)
   const [editingNote, setEditingNote] = useState(false)
   const [noteDraft, setNoteDraft] = useState('')
   /** 共同群聊: opened rows are fetched once and kept for this card's lifetime. */
   const [commonOpen, setCommonOpen] = useState(false)
   const [commonChats, setCommonChats] = useState<ChatSummary[] | null>(null)
+  /** 更多: its anchor rectangle while open, null while closed. */
+  const [moreAnchor, setMoreAnchor] = useState<PopupAnchor | null>(null)
+  const status = usePeerStatus(userId)
+
+  useEffect(() => {
+    closeRef.current = onClose
+  }, [onClose])
 
   useEffect(() => {
     let cancelled = false
@@ -58,12 +92,12 @@ export function ProfileCard({ userId, chatId, onOpenChat, onClose }: ProfileCard
       .catch((error) => {
         if (cancelled) return
         useAppStore.getState().setError(errorMessage(error))
-        onClose()
+        closeRef.current()
       })
     return () => {
       cancelled = true
     }
-  }, [userId, onClose])
+  }, [userId])
 
   /** Every write answers the refreshed card: no field is patched locally. */
   const apply = useCallback((next: UserProfile) => {
@@ -75,6 +109,71 @@ export function ProfileCard({ userId, chatId, onOpenChat, onClose }: ProfileCard
     useAppStore.getState().setError(errorMessage(error))
     setBusy(false)
   }, [])
+
+  const privateChat = useMemo(
+    () =>
+      [...chats, ...archivedChats, ...previewChats].find(
+        (chat) => chat.kind === 'private' && chat.userId === userId,
+      ) ?? null,
+    [archivedChats, chats, previewChats, userId],
+  )
+  const capabilities = useMemo(() => (profile ? profileCapabilities(profile) : null), [profile])
+  const statusText = status ? formatPeerStatus(status, Date.now()) : null
+  const avatarUrl = profile?.avatarUrl ?? privateChat?.avatarUrl ?? userAvatars[userId]
+
+  /**
+   * Resolve the private chat without switching the view. A contact never messaged
+   * has no chat row yet; TDLib's `createPrivateChat(force: false)` returns the one
+   * row without sending anything. The fresh store read avoids a stale closure
+   * after another tile just created it.
+   */
+  const ensurePrivateChat = useCallback(async (): Promise<ChatSummary> => {
+    const store = useAppStore.getState()
+    const loaded = [...store.chats, ...store.archivedChats, ...store.previewChats].find(
+      (chat) => chat.kind === 'private' && chat.userId === userId,
+    )
+    if (loaded) return loaded
+    const chat = await invoke('chats:openPrivate', { userId })
+    store.applyChatOps([{ op: 'upsert', chat }])
+    return chat
+  }, [userId])
+
+  const openChat = async (): Promise<void> => {
+    if (!profile || messageBusy) return
+    if (onOpenChat) {
+      onOpenChat(userId)
+      onClose()
+      return
+    }
+    setMessageBusy(true)
+    try {
+      const chat = await ensurePrivateChat()
+      if (useAppStore.getState().activeChatId !== chat.id) activateChat(chat)
+      onClose()
+    } catch (error) {
+      useAppStore.getState().setError(errorMessage(error))
+    } finally {
+      setMessageBusy(false)
+    }
+  }
+
+  const toggleMute = async (): Promise<void> => {
+    if (muteBusy) return
+    setMuteBusy(true)
+    try {
+      const chat = await ensurePrivateChat()
+      const updated = await invoke('chats:setMuted', {
+        chatId: chat.id,
+        muted: !chat.muted,
+      })
+      useAppStore.getState().applyChatOps([{ op: 'upsert', chat: updated }])
+      useAppStore.getState().setToast(updated.muted ? '已静音' : '已取消静音')
+    } catch (error) {
+      useAppStore.getState().setError(errorMessage(error))
+    } finally {
+      setMuteBusy(false)
+    }
+  }
 
   const saveNote = async (): Promise<void> => {
     if (busy) return
@@ -103,7 +202,7 @@ export function ProfileCard({ userId, chatId, onOpenChat, onClose }: ProfileCard
     setBusy(true)
     try {
       apply(await invoke('users:setBlocked', { userId, blocked: !profile.blocked }))
-      useAppStore.getState().setToast(profile.blocked ? '已取消拉黑' : '已拉黑')
+      useAppStore.getState().setToast(profile.blocked ? '已取消屏蔽' : '已屏蔽')
     } catch (error) {
       fail(error)
     }
@@ -126,18 +225,26 @@ export function ProfileCard({ userId, chatId, onOpenChat, onClose }: ProfileCard
     } catch (error) {
       // Collapse rather than leave the row spinning: the next tap retries.
       setCommonOpen(false)
-      fail(error)
+      setCommonChats(null)
+      useAppStore.getState().setError(errorMessage(error))
     }
   }
 
-  const avatarUrl = profile?.avatarUrl ?? userAvatars[userId]
-  /**
-   * A bot's 简介 is plain text (`botInfo.short_description`), falling back to
-   * the welcome text an empty chat would show; TDLib sends no entities with it.
-   */
-  const botAbout = profile?.bot
-    ? (profile.bot.shortDescription ?? profile.bot.description ?? '')
-    : ''
+  const copyUsername = async (): Promise<void> => {
+    if (!profile?.username) return
+    try {
+      await copyText(`@${profile.username}`)
+      useAppStore.getState().setToast('已复制用户名')
+    } catch (error) {
+      useAppStore.getState().setError(errorMessage(error))
+    }
+  }
+
+  const openReport = (): void => {
+    void invoke('report:open', { kind: 'user', userId }).catch((failure: unknown) =>
+      useAppStore.getState().setError(errorMessage(failure)),
+    )
+  }
 
   /**
    * 菜单: a bot's `botMenuButton` is a Mini App, not a browser link (design doc
@@ -162,270 +269,199 @@ export function ProfileCard({ userId, chatId, onOpenChat, onClose }: ProfileCard
     }
   }
 
+  const showCallUnavailable = (): void => {
+    if (onUnavailable) onUnavailable('通话')
+    else useAppStore.getState().setToast('通话还没有接入')
+  }
+
+  const handleEscape = (): void => {
+    if (editingNote) setEditingNote(false)
+    else if (moreAnchor) setMoreAnchor(null)
+    else onClose()
+  }
+
+  const openMentionFromBio = (target: MentionTarget): void => {
+    onClose()
+    openMention(target)
+  }
+
+  const menuGroups: ProfileMenuItem[][] = []
+  if (profile && capabilities) {
+    const primary: ProfileMenuItem[] = []
+    if (capabilities.addContact) {
+      primary.push({
+        key: 'add-contact',
+        label: '添加为联系人',
+        icon: <AddContactIcon size={18} />,
+        disabled: busy,
+        onSelect: () => void toggleContact(),
+      })
+    }
+    if (capabilities.editNote) {
+      primary.push({
+        key: 'edit-note',
+        label: '编辑备注',
+        icon: <EditIcon size={18} />,
+        onSelect: startNoteEdit,
+      })
+    }
+    if (capabilities.copyUsername) {
+      primary.push({
+        key: 'copy-username',
+        label: '复制用户名',
+        icon: <CopyIcon size={18} />,
+        onSelect: () => void copyUsername(),
+      })
+    }
+    if (primary.length > 0) menuGroups.push(primary)
+
+    const safety: ProfileMenuItem[] = []
+    if (capabilities.block) {
+      safety.push({
+        key: 'block',
+        label: profile.blocked ? '取消屏蔽' : '屏蔽此用户',
+        icon: <BlockUserIcon size={18} />,
+        disabled: busy,
+        onSelect: () => void toggleBlocked(),
+      })
+    }
+    if (capabilities.report) {
+      safety.push({
+        key: 'report',
+        label: '举报',
+        icon: <ReportIcon size={18} />,
+        onSelect: openReport,
+      })
+    }
+    if (safety.length > 0) menuGroups.push(safety)
+
+    if (capabilities.deleteContact) {
+      menuGroups.push([
+        {
+          key: 'delete-contact',
+          label: '删除联系人信息',
+          icon: <TrashIcon size={18} />,
+          danger: true,
+          disabled: busy,
+          onSelect: () => void toggleContact(),
+        },
+      ])
+    }
+  }
+
   return (
-    <>
-      <Modal
-        className="wx-profile"
-        label="详细资料"
-        onClose={onClose}
-        /* Esc cancels the 备注 editor first; with no editor it closes the card. */
-        onEscape={editingNote ? () => setEditingNote(false) : undefined}
-      >
-        <header className="wx-profile__head">
-          <h2 className="wx-profile__heading">详细资料</h2>
-          <button type="button" className="wx-profile__close" title="关闭" onClick={onClose}>
-            ×
-          </button>
-        </header>
-
-        {profile ? (
+    <Modal className="wx-profile" label="详细资料" onClose={onClose} onEscape={handleEscape}>
+      <div className="wx-profile__scroll">
+        {profile && capabilities ? (
           <>
-            <div className="wx-profile__identity">
-              <Avatar
-                className="wx-avatar wx-profile__avatar"
-                url={avatarUrl}
-                name={profile.title}
-                colorId={profile.userId}
-              />
-              <div className="wx-profile__names">
-                <h3 className="wx-profile__name">{profile.title}</h3>
-                <p className="wx-profile__handle">
-                  {profile.username ? `Telegram号： ${profile.username}` : '未设置 Telegram号'}
-                </p>
-              </div>
-            </div>
+            <ProfileHeader
+              avatarUrl={avatarUrl}
+              title={profile.title}
+              userId={profile.userId}
+              statusText={statusText}
+              muted={privateChat?.muted ?? false}
+              messageBusy={messageBusy}
+              muteBusy={muteBusy}
+              moreOpen={moreAnchor !== null}
+              onMessage={() => void openChat()}
+              onToggleMute={() => void toggleMute()}
+              onCall={showCallUnavailable}
+              onOpenMore={setMoreAnchor}
+            />
 
-            <div className="wx-profile__rule" />
+            <ProfileDetails
+              profile={profile}
+              capabilities={capabilities}
+              editingNote={editingNote}
+              noteDraft={noteDraft}
+              savingNote={busy}
+              onNoteDraftChange={setNoteDraft}
+              onStartNoteEdit={startNoteEdit}
+              onSaveNote={() => void saveNote()}
+              onCancelNoteEdit={() => setEditingNote(false)}
+              commonOpen={commonOpen}
+              commonChats={commonChats}
+              onToggleCommonChats={() => void toggleCommonChats()}
+              onOpenCommonChat={(chat) => {
+                activateChat(chat)
+                onClose()
+              }}
+              botBusy={busy}
+              onOpenBotMenu={() => void openBotMenu()}
+              onOpenMention={openMentionFromBio}
+            />
 
-            <section className="wx-profile__section">
-              {/*
-                A bot has no 备注: the note belongs to the address book, and
-                `setUserNote` refuses a non-contact. 添加为联系人 is hidden below
-                for the same reason, so the row would only explain a dead end.
-              */}
-              {!profile.bot ? (
-                <div className="wx-profile__row">
-                  <span className="wx-profile__label">备注</span>
-                  {/*
-                  Telegram refuses `setUserNote` for somebody who is not in the
-                  address book ("User isn't a contact", measured on the test DC),
-                  so the row explains the order instead of offering a write that
-                  can only error. 添加为联系人 sits right below it.
-                */}
-                  {!profile.isContact && !profile.note ? (
-                    <span className="wx-profile__value">添加为联系人后可写备注</span>
-                  ) : editingNote ? (
-                    <div className="wx-profile__note-editor">
-                      <input
-                        className="wx-profile__note-input"
-                        value={noteDraft}
-                        autoFocus
-                        maxLength={1000}
-                        placeholder="添加备注名"
-                        onChange={(event) => setNoteDraft(event.target.value)}
-                        onKeyDown={(event) => {
-                          if (event.key === 'Enter') {
-                            event.preventDefault()
-                            void saveNote()
-                          }
-                          if (event.key === 'Escape') setEditingNote(false)
-                        }}
-                      />
-                      <button
-                        type="button"
-                        className="wx-profile__link"
-                        disabled={busy}
-                        onClick={() => void saveNote()}
-                      >
-                        保存
-                      </button>
-                    </div>
-                  ) : (
-                    <button type="button" className="wx-profile__link" onClick={startNoteEdit}>
-                      {profile.note ?? '添加备注'}
-                    </button>
-                  )}
-                </div>
-              ) : null}
-
-              {/*
-                机器人 (§8.3): the bot's own 简介 replaces the person bio of the
-                same name, and the commands and menu it publishes follow — the
-                same data the composer's "/" list reads, on the card the header
-                opens.
-              */}
-              {profile.bot && botAbout ? (
-                <div className="wx-profile__row">
-                  <span className="wx-profile__label">简介</span>
-                  <span className="wx-profile__value">{botAbout}</span>
-                </div>
-              ) : null}
-
-              {profile.bot && profile.bot.commands.length > 0 ? (
-                <div className="wx-profile__row wx-profile__row--stack">
-                  <span className="wx-profile__label">命令</span>
-                  <ul className="wx-profile__commands">
-                    {profile.bot.commands.map((command) => (
-                      <li className="wx-profile__command" key={command.command}>
-                        <code className="wx-profile__command-name">/{command.command}</code>
-                        {command.description ? (
-                          <span className="wx-profile__command-text">{command.description}</span>
-                        ) : null}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              ) : null}
-
-              {profile.bot?.menu ? (
-                <div className="wx-profile__row">
-                  <span className="wx-profile__label">菜单</span>
-                  <button
-                    type="button"
-                    className="wx-profile__link"
-                    disabled={busy}
-                    onClick={() => void openBotMenu()}
-                  >
-                    {profile.bot.menu.text}
-                  </button>
-                </div>
-              ) : null}
-
-              {!profile.bot && profile.bio ? (
-                <div className="wx-profile__row">
-                  <span className="wx-profile__label">简介</span>
-                  {/*
-                    简介 keeps its TL entities: a bio carries links and @mentions,
-                    and the official client opens them (§8.3). The card closes
-                    first so it does not float over the conversation a mention
-                    just opened.
-                  */}
-                  <span className="wx-profile__value">
-                    <RichText
-                      text={profile.bio}
-                      entities={profile.bioEntities}
-                      onMention={(target) => {
-                        onClose()
-                        openMention(target)
-                      }}
-                    />
-                  </span>
-                </div>
-              ) : null}
-
-              {profile.commonChats > 0 ? (
-                <div className="wx-profile__row">
-                  <span className="wx-profile__label">共同群聊</span>
-                  <button
-                    type="button"
-                    className="wx-profile__link"
-                    onClick={() => void toggleCommonChats()}
-                  >
-                    {profile.commonChats} 个
-                  </button>
-                </div>
-              ) : null}
-
-              {profile.phone ? (
-                <div className="wx-profile__row">
-                  <span className="wx-profile__label">手机号</span>
-                  <span className="wx-profile__value">{formatPhone(profile.phone)}</span>
-                </div>
-              ) : null}
-            </section>
-
-            {commonOpen ? (
-              <section className="wx-profile__common" aria-label="共同群聊">
-                {commonChats === null ? (
-                  <p className="wx-profile__loading">正在读取共同群聊…</p>
-                ) : commonChats.length === 0 ? (
-                  <p className="wx-profile__loading">没有共同群聊</p>
-                ) : (
-                  commonChats.map((chat) => (
-                    <button
-                      key={chat.id}
-                      type="button"
-                      className="wx-profile__chat"
-                      onClick={() => {
-                        activateChat(chat)
-                        onClose()
-                      }}
-                    >
-                      <Avatar
-                        className="wx-avatar wx-profile__chat-avatar"
-                        url={chat.avatarUrl}
-                        name={chat.title}
-                        colorId={chat.id}
-                      />
-                      <span className="wx-profile__chat-title">{chat.title}</span>
-                    </button>
-                  ))
-                )}
-              </section>
-            ) : null}
-
-            <div className="wx-profile__rule" />
-
-            <div className="wx-profile__actions">
-              {onOpenChat ? (
+            <div className="wx-profile__action-list">
+              {!profile.bot && capabilities.addContact ? (
                 <button
                   type="button"
-                  className="wx-profile__primary"
-                  onClick={() => {
-                    onOpenChat(profile.userId)
-                    onClose()
-                  }}
-                >
-                  发消息
-                </button>
-              ) : null}
-              {/* A bot cannot be an address-book contact (`getContacts` skips
-                  bots), so the card offers 加入黑名单 only. */}
-              {profile.bot ? null : (
-                <button
-                  type="button"
-                  className={`wx-profile__action${profile.isContact ? ' wx-profile__action--danger' : ''}`}
+                  className="wx-profile__action"
                   disabled={busy}
                   onClick={() => void toggleContact()}
                 >
-                  {profile.isContact ? '删除联系人' : '添加为联系人'}
+                  <AddContactIcon size={20} />
+                  <span>添加为联系人</span>
                 </button>
-              )}
-              <button
-                type="button"
-                className={`wx-profile__action${profile.blocked ? '' : ' wx-profile__action--danger'}`}
-                disabled={busy}
-                onClick={() => void toggleBlocked()}
-              >
-                {profile.blocked ? '取消拉黑' : '加入黑名单'}
-              </button>
-              {/*
-                举报 only where TDLib allows it: `chat.can_be_reported` is true for
-                a bot and false for a human (`UserManager::can_report_user` wants
-                `is_bot`). A human is reported through the chat action bar's spam
-                banner, which this client does not consume yet — a button here
-                would only produce a server refusal.
-              */}
-              {profile.canBeReported ? (
+              ) : null}
+              {!profile.bot && capabilities.deleteContact ? (
                 <button
                   type="button"
                   className="wx-profile__action wx-profile__action--danger"
-                  onClick={() => {
-                    void invoke('report:open', { kind: 'user', userId }).catch(
-                      (failure: unknown) => useAppStore.getState().setError(errorMessage(failure)),
-                    )
-                  }}
+                  disabled={busy}
+                  onClick={() => void toggleContact()}
                 >
-                  举报
+                  <TrashIcon size={20} />
+                  <span>删除联系人信息</span>
+                </button>
+              ) : null}
+              {capabilities.block ? (
+                <button
+                  type="button"
+                  className={`wx-profile__action${profile.blocked ? '' : ' wx-profile__action--danger'}`}
+                  disabled={busy}
+                  onClick={() => void toggleBlocked()}
+                >
+                  <BlockUserIcon size={20} />
+                  <span>{profile.blocked ? '取消屏蔽' : '屏蔽此用户'}</span>
+                </button>
+              ) : null}
+              {capabilities.report ? (
+                <button
+                  type="button"
+                  className="wx-profile__action wx-profile__action--danger"
+                  onClick={openReport}
+                >
+                  <ReportIcon size={20} />
+                  <span>举报</span>
                 </button>
               ) : null}
             </div>
           </>
         ) : (
-          <div className="wx-profile__loading">正在读取资料…</div>
+          <div className="wx-profile__state" role="status">
+            正在读取资料…
+          </div>
         )}
-      </Modal>
+      </div>
 
-    </>
+      <button type="button" className="wx-profile__close" title="关闭" onClick={onClose}>
+        <CloseIcon size={20} />
+      </button>
+
+      {moreAnchor && profile && capabilities ? (
+        <>
+          <div
+            className="wx-profile__scrim"
+            aria-hidden="true"
+            onClick={() => setMoreAnchor(null)}
+          />
+          <ProfileMenu
+            anchor={moreAnchor}
+            groups={menuGroups}
+            onClose={() => setMoreAnchor(null)}
+          />
+        </>
+      ) : null}
+    </Modal>
   )
 }

@@ -53,10 +53,11 @@ export function createMockUsers(fixtures: Map<number, Fixture>) {
       }
     }
     const { chat, contact, bot } = seed
+    const username = contact?.username ?? bot?.username
     return {
       userId,
       title: chat.title,
-      ...(contact?.username ? { username: contact.username } : {}),
+      ...(username ? { username } : {}),
       ...(contact?.phone ? { phone: contact.phone } : {}),
       ...(chat.avatarUrl ? { avatarUrl: chat.avatarUrl } : {}),
       ...(contact?.bio ? { bio: contact.bio } : {}),

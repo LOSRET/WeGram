@@ -219,16 +219,45 @@ export function previewPersonFor(userId: number): PreviewPerson | null {
     return sender ? { ...sender, isContact: false } : null
   }
   const { chat, contact, bot } = seed
+  const username = contact?.username ?? bot?.username
   return {
     userId,
     title: chat.title,
-    ...(contact?.username ? { username: contact.username } : {}),
+    ...(username ? { username } : {}),
     ...(contact?.phone ? { phone: contact.phone } : {}),
     ...(chat.avatarUrl ? { avatarUrl: chat.avatarUrl } : {}),
     ...(contact?.bio ? { bio: contact.bio } : {}),
     ...(contact?.note ? { note: contact.note } : {}),
     ...(bot ? { bot } : {}),
   }
+}
+
+/**
+ * TDLib's createPrivateChat for a user the fixture knows only from a group row:
+ * the browser preview's chats array has no row for that person until 消息 needs
+ * one. Kept in memory like every other preview write and shared by the preview's
+ * chats:openPrivate handler.
+ */
+export function ensurePreviewPrivateChat(userId: number): ChatSummary | null {
+  const existing = chats.find((item) => item.kind === 'private' && item.userId === userId)
+  if (existing) return existing
+  const person = previewPersonFor(userId)
+  if (!person) return null
+  let id = 10_000 + userId
+  while (chats.some((item) => item.id === id)) id += 1
+  const created: ChatSummary = {
+    id,
+    title: person.title,
+    kind: 'private',
+    userId,
+    unread: 0,
+    pinned: false,
+    muted: false,
+    avatarUrl: face(userId),
+  }
+  chats.push(created)
+  messagesByChat[id] = []
+  return created
 }
 
 /**

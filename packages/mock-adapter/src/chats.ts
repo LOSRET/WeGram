@@ -1,4 +1,4 @@
-import { memberByUsername, seedByUserId, seedByUsername } from '@wegram/mock-fixtures'
+import { memberByUsername, seedByUserId, seedByUsername, senderById } from '@wegram/mock-fixtures'
 import {
   applyChatCleared,
   canFakeGetMembers,
@@ -84,13 +84,31 @@ export function openMockUsernameChat(store: MockChatStore, input: string): ChatS
   return seed.chat
 }
 
-/** The mock has no user directory; reuse the private chat that carries that id. */
+/** Reuse the private seed for a person, or create the empty row TDLib would. */
 export function openMockPrivateChat(store: MockChatStore, userId: number): ChatSummary {
-  const fixture =
-    seedByUserId(store.fixtures, userId) ??
-    [...store.fixtures.values()].find((item) => item.chat.kind === 'private')
-  if (!fixture) throw new AppError('not_implemented', `mock has no private chat for user ${userId}`)
-  return fixture.chat
+  const existing = seedByUserId(store.fixtures, userId)
+  if (existing) return { ...existing.chat }
+  // A group member has no private seed of their own yet. TDLib's
+  // createPrivateChat(force: false) returns a real (empty) private chat for any
+  // user it knows; the fake mirrors that instead of borrowing another person's
+  // chat — which used to open the wrong conversation from a member's 资料卡.
+  const sender = senderById(store.fixtures, userId)
+  if (!sender) throw new AppError('not_implemented', `mock has no private chat for user ${userId}`)
+  let id = 10_000 + userId
+  while (store.fixtures.has(id)) id += 1
+  const chat: ChatSummary = {
+    id,
+    title: sender.title,
+    kind: 'private',
+    userId,
+    unread: 0,
+    pinned: false,
+    muted: false,
+    ...(sender.avatarUrl ? { avatarUrl: sender.avatarUrl } : {}),
+  }
+  store.fixtures.set(id, { chat, messages: [] })
+  store.emit({ type: 'chats', ops: [{ op: 'upsert', chat: { ...chat } }] })
+  return { ...chat }
 }
 
 export function canMockPost(store: MockChatStore, chatId: number): boolean {
@@ -339,8 +357,7 @@ export function createMockChats(
     setTitle: async (chatId, title) => setMockTitle(store, chatId, title),
     leave: async (chatId) => leaveMockChat(store, chatId),
     pinnedMessage: async (chatId, topicId) =>
-      pins.get(chatPinKey(chatId, topicId)) ??
-      (topicId === undefined ? mockPinnedMessage() : null),
+      pins.get(chatPinKey(chatId, topicId)) ?? (topicId === undefined ? mockPinnedMessage() : null),
     setPinnedMessage: async (chatId, messageId, topicId) => {
       const fixture = requireFixture(store, chatId)
       if (messageId === null) {

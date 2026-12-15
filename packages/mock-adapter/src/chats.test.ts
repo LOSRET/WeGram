@@ -2,7 +2,13 @@ import type { AdapterEvent } from '@wegram/adapter-contract'
 import type { ChatSummary } from '@wegram/protocol'
 import { describe, expect, it } from 'vitest'
 
-import { addMockChatMember, listMockChats, setMockArchived, type MockChatStore } from './chats'
+import {
+  addMockChatMember,
+  listMockChats,
+  openMockPrivateChat,
+  setMockArchived,
+  type MockChatStore,
+} from './chats'
 import type { Fixture } from './constants'
 
 /**
@@ -96,6 +102,36 @@ describe('addMockChatMember', () => {
   it('refuses an unknown handle and a private chat', () => {
     expect(() => addMockChatMember(groupStore(), 13, '@nobody')).toThrow('找不到 @nobody')
     expect(() => addMockChatMember(groupStore(), 26, '@wegram_helper')).toThrow('私聊不能添加成员')
+  })
+})
+
+describe('openMockPrivateChat', () => {
+  it('creates a private chat for a group member who has no private seed yet', () => {
+    const fake = store(
+      chat(2, { kind: 'group', title: '产品群' }),
+      chat(3, { kind: 'private', userId: 37, title: '妈' }),
+    )
+    fake.fixtures.set(2, {
+      chat: chat(2, { kind: 'group', title: '产品群' }),
+      messages: [
+        {
+          id: 201,
+          chatId: 2,
+          senderId: 88,
+          senderName: '小周',
+          outgoing: false,
+          date: 1_700_000_000,
+          kind: 'text',
+          text: '大家好',
+        },
+      ],
+    })
+    const opened = openMockPrivateChat(fake, 88)
+    expect(opened).toMatchObject({ title: '小周', kind: 'private', userId: 88 })
+    expect(opened.id).not.toBe(3)
+    expect(fake.fixtures.get(opened.id)?.chat).toMatchObject({ title: '小周', userId: 88 })
+    // The same user resolves to the same new row, never a second copy.
+    expect(openMockPrivateChat(fake, 88).id).toBe(opened.id)
   })
 })
 

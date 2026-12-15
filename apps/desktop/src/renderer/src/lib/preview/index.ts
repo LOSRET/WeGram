@@ -108,6 +108,7 @@ import {
   previewBotCommands,
   previewPersonFor,
   previewMemberByUsername,
+  ensurePreviewPrivateChat,
   previewCommonChatsFor,
   previewChangeStickerSet,
   previewCustomEmoji,
@@ -655,7 +656,7 @@ async function handle(channel: InvokeChannel, payload: unknown): Promise<unknown
         ...(store.cursor === undefined ? {} : { cursor: store.cursor }),
       })
     case 'chats:openPrivate': {
-      const chat = chats.find((item) => item.kind === 'private' && item.userId === store.userId)
+      const chat = ensurePreviewPrivateChat(Number(store.userId))
       if (!chat) throw { code: 'internal', message: 'unknown preview contact' }
       return { ...chat }
     }

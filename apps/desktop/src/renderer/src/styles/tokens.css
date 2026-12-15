@@ -40,7 +40,7 @@
   --wx-bubble-radius: 6px;
   /* Poll card (design doc §9.10): a lifted sheet inside the bubble, with the
      voted share as a translucent bar behind the option text. */
-    --wx-poll-surface: rgba(255, 255, 255, 0.78);
+  --wx-poll-surface: rgba(255, 255, 255, 0.78);
   --wx-poll-line: rgba(0, 0, 0, 0.07);
   --wx-poll-bar: rgba(0, 0, 0, 0.07);
   --wx-poll-bar-chosen: rgba(7, 193, 96, 0.28);
@@ -144,6 +144,28 @@
   --wx-info-name: #9f9fa6;
   --wx-switch-off: #ededed;
   --wx-switch-on: #00c375;
+  /* 资料卡 — the Telegram-style sheet from the 2026-12-16 redesign. Its surface
+     is a light grey paper with pale tiles, a lifted white menu, neutral ink and a
+     deeper red than --wx-danger so the 14 px destructive rows keep AA contrast. */
+  --wx-profile-surface: #f3f3f4;
+  --wx-profile-tile: #fcfcfc;
+  --wx-profile-tile-hover: #ffffff;
+  --wx-profile-tile-line: #e7e7e9;
+  --wx-profile-tile-active: #edf3fa;
+  --wx-profile-tile-active-line: #c9dced;
+  --wx-profile-icon: #35353a;
+  --wx-profile-secondary: #6a6a70;
+  --wx-profile-accent: #2f6fb7;
+  --wx-profile-danger: #c22b2b;
+  --wx-profile-divider: rgba(0, 0, 0, 0.075);
+  --wx-profile-row-hover: rgba(0, 0, 0, 0.045);
+  --wx-profile-menu-bg: #fbfbfb;
+  --wx-profile-menu-line: #e4e4e7;
+  --wx-profile-menu-hover: rgba(0, 0, 0, 0.055);
+  --wx-profile-input-bg: #ffffff;
+  --wx-profile-input-line: #cfcfd3;
+  --wx-profile-shadow: 0 24px 64px rgba(0, 0, 0, 0.22);
+  --wx-profile-menu-shadow: 0 12px 32px rgba(0, 0, 0, 0.16);
   --wx-sidebar-w: 238px;
   --wx-list-head-h: 43px;
   --wx-list-item-h: 65px;
@@ -253,6 +275,25 @@
   --wx-bot-start-bg-hover: #096b3b;
   --wx-bot-start-ink: #ffffff;
   --wx-miniapp: #8b8ef7;
+  --wx-profile-surface: #232426;
+  --wx-profile-tile: #2e2f32;
+  --wx-profile-tile-hover: #37383c;
+  --wx-profile-tile-line: #3c3d41;
+  --wx-profile-tile-active: #253548;
+  --wx-profile-tile-active-line: #405b7b;
+  --wx-profile-icon: #d5d5da;
+  --wx-profile-secondary: #a3a3ab;
+  --wx-profile-accent: #7fb5f5;
+  --wx-profile-danger: #ff8b8b;
+  --wx-profile-divider: rgba(255, 255, 255, 0.08);
+  --wx-profile-row-hover: rgba(255, 255, 255, 0.06);
+  --wx-profile-menu-bg: #2c2d30;
+  --wx-profile-menu-line: #414247;
+  --wx-profile-menu-hover: rgba(255, 255, 255, 0.08);
+  --wx-profile-input-bg: #292a2d;
+  --wx-profile-input-line: #48494e;
+  --wx-profile-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+  --wx-profile-menu-shadow: 0 16px 36px rgba(0, 0, 0, 0.45);
   --wx-rail-icon: #969697;
   --wx-icon: #a5a5a5;
   --wx-icon-strong: #b1b1b1;

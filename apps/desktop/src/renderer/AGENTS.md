@@ -191,15 +191,22 @@ components/StickerCanvasLayer.tsx  the shared ThorVG canvas over a TGS sticker g
                         (one WebGL scene, one render per frame, 30 fps); the grid
                         keeps the cells for hover/click and hides their thumbnails
                         once their animation is drawn
-components/ProfileCard.tsx  资料卡: the person sheet a private chat's title, a message
-                        avatar and a 聊天信息 member face open (the pane owns the sheet,
-                        so one card serves all three) — and the 通讯录 card's 更多资料
-                        (简介 / 备注 only once the person is a
+components/ProfileCard.tsx  资料卡: the Telegram-style person sheet a private chat's
+                        title, a message avatar and a 聊天信息 member face open (the pane
+                        owns the sheet, so one card serves all three) — and the 通讯录
+                        card's 更多资料. The data/write path stays here: profile read,
+                        status, 消息 / 静音 / 通话 / 更多 tiles, common chats, note /
+                        contact / block / report writes. Pure button rules live in
+                        `lib/profileActions.ts`; the hero, action grid, info rows, bot
+                        section, common-chat list and portalled 更多 menu live in
+                        `components/profile/`. 简介 / 备注 only once the person is a
                         contact — TDLib answers "User isn't a contact" / 共同群聊 fetched on
                         demand / 添加或删除联系人 / 加入黑名单 / 举报 for a bot only —
                         `canBeReported` is TDLib's `chat.can_be_reported`, all through
                         `users:*`; a bot additionally draws 简介 / 命令 / 菜单 from
-                        `UserProfile.bot`, and hides 备注 + 添加为联系人)
+                        `UserProfile.bot`, and hides 备注 + 添加为联系人. Screenshot-only
+                        actions that have no backend (自动删除 / 发送礼物 / 导出历史 /
+                        禁用分享 / 文件夹) are deliberately not drawn.
 components/ReportSheet.tsx  举报's content (§9.13): the phased reportChat state machine
                         (reasons → possibly more reasons [a bot's report does this] →
                         maybe a comment → filed), drawn as the body of the 举报 window
