@@ -27,6 +27,88 @@ export function progressRatio(current: number, duration: number): number {
   return Math.min(1, Math.max(0, current / duration))
 }
 
+/** The slice of `TimeRanges` the player reads; kept structural so this stays DOM-free. */
+export type BufferedRangeList = {
+  readonly length: number
+  start(index: number): number
+  end(index: number): number
+}
+
+/** A buffered slice of the timeline, as 0…1 fractions of the whole clip. */
+export type BufferedSpan = {
+  start: number
+  end: number
+}
+
+/** Clamp, sort and coalesce 0…1 spans; the one merge rule for live and remembered runs. */
+function mergedSpans(fragments: readonly BufferedSpan[]): BufferedSpan[] {
+  const pieces = fragments
+    .map((span) => ({
+      start: Math.min(1, Math.max(0, span.start)),
+      end: Math.min(1, Math.max(0, span.end)),
+    }))
+    .filter(
+      (span) => Number.isFinite(span.start) && Number.isFinite(span.end) && span.end > span.start,
+    )
+    .sort((left, right) => left.start - right.start || left.end - right.end)
+  const merged: BufferedSpan[] = []
+  for (const piece of pieces) {
+    const last = merged[merged.length - 1]
+    if (last && piece.start <= last.end) {
+      if (piece.end > last.end) last.end = piece.end
+    } else {
+      merged.push(piece)
+    }
+  }
+  return merged
+}
+
+/**
+ * The element's buffered ranges as sorted, non-overlapping fractions of the clip.
+ *
+ * `<video>.buffered` can carry several disjoint ranges after a seek or while a
+ * sparse stream fills in. Clamping to the known duration keeps those ranges on
+ * the bar, and merging touching ones avoids seams from double-painting.
+ */
+export function bufferedSpans(
+  ranges: BufferedRangeList | null | undefined,
+  duration: number,
+): BufferedSpan[] {
+  if (!ranges || !Number.isFinite(duration) || duration <= 0) return []
+  const pieces: BufferedSpan[] = []
+  const count = Number.isFinite(ranges.length) ? ranges.length : 0
+  for (let index = 0; index < count; index += 1) {
+    const start = ranges.start(index)
+    const end = ranges.end(index)
+    if (!Number.isFinite(start) || !Number.isFinite(end)) continue
+    const from = Math.max(0, Math.min(duration, start))
+    const to = Math.max(0, Math.min(duration, end))
+    if (to <= from) continue
+    pieces.push({ start: from / duration, end: to / duration })
+  }
+  return mergedSpans(pieces)
+}
+
+/**
+ * Union the runs already known for this file with newly reported ones.
+ *
+ * The viewer accumulates what it has seen so a range doesn't turn grey again
+ * just because the element evicted it or the window was reopened. Returning
+ * the previous array when nothing changed keeps React and the save IPC quiet.
+ */
+export function mergeBufferedSpans(
+  existing: BufferedSpan[],
+  incoming: readonly BufferedSpan[],
+): BufferedSpan[] {
+  const merged = mergedSpans([...existing, ...incoming])
+  const unchanged =
+    merged.length === existing.length &&
+    merged.every(
+      (span, index) => span.start === existing[index]?.start && span.end === existing[index]?.end,
+    )
+  return unchanged ? existing : merged
+}
+
 /** A relative seek (←/→ in the window) clamped to the clip. */
 export function seekTarget(current: number, duration: number, delta: number): number {
   if (!Number.isFinite(current) || !Number.isFinite(duration) || duration <= 0) return 0

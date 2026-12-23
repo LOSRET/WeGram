@@ -45,9 +45,11 @@ import type { UiDatabase } from '../store/ui-db'
 import type { TelegramAdapter } from '../telegram/adapter'
 import {
   closeViewer,
+  getViewerBuffered,
   getViewerWindow,
   isViewerWindow,
   openViewer,
+  setViewerBuffered,
   setViewerPin,
   viewerChatId,
   viewerItem,
@@ -959,6 +961,10 @@ export function createHandlers({
       openViewer(payload, isViewerWindow(focused) ? null : focused)
     },
     'viewer:init': () => viewerState(),
+    'viewer:getBuffered': (payload) => ({ spans: getViewerBuffered(payload.fileId) }),
+    'viewer:setBuffered': (payload) => {
+      setViewerBuffered(payload.fileId, payload.spans)
+    },
     'viewer:save': async (payload) => {
       const item = viewerItem(payload.fileId)
       if (item?.canBeSaved === false) throw new AppError('forbidden', '受保护的内容不能保存')

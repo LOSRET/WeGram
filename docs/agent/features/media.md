@@ -22,7 +22,9 @@ recipes: add-ipc-command, add-protocol-field, add-send-type, add-ui-feature, add
   `lib/voice/recorder.ts` / `lib/voice/oggOpus.ts` produce the voice clip.
 - **Viewer path.** `lib/viewer.ts` (`buildViewerStrip`, `viewerItemFromMedia`) and `lib/viewerSource.ts` hand a strip to `viewer:open`;
   `apps/desktop/src/main/viewer.ts` opens the `#viewer` window whose renderer is `components/viewer/MediaViewer.tsx`. `useViewerItem.ts` selects or streams
-  the file; `VideoCanvas.tsx`, `useViewerZoom.ts`, `viewerActions.ts` and `useViewerVolume.ts` own playback and actions.
+  the file; `VideoCanvas.tsx`, `useViewerZoom.ts`, `viewerActions.ts` and `useViewerVolume.ts` own playback and actions. The player bar's buffered
+  shading reads `<video>.buffered` through `lib/player.ts` (`bufferedSpans`, `mergeBufferedSpans`), not the file-transfer percentage; `main/viewer-buffer.ts`
+  remembers the merged runs across viewer reloads for the life of the process.
 
 ## 改动落点
 
@@ -51,8 +53,8 @@ recipes: add-ipc-command, add-protocol-field, add-send-type, add-ui-feature, add
 - **Single owners.** Only adapters/mocks call `registerMediaFile`/`registerStreamFile`; `protocol.ts` resolves tokens and never request paths.
   `main/media/leases.ts` plus `lib/media.ts` own transfer ownership; `lib/viewer.ts` owns strip membership; `lib/mediaVariant.ts` owns size selection;
   `lib/albumLayout.ts` owns album geometry. Do not reimplement those rules as component branches.
-- **Tests and fixtures.** `apps/desktop/src/main/media/*.test.ts` (`stream`, `leases`, `image-size`, `video-meta`, `voice-file`), `main/viewer-size.test.ts`,
-  `apps/desktop/src/renderer/src/lib/{mediaVariant,mediaPriority,mediaBox,viewer,albumSend,albumLayout}.test.ts`, `lib/voice/oggOpus.test.ts`,
+- **Tests and fixtures.** `apps/desktop/src/main/media/*.test.ts` (`stream`, `leases`, `image-size`, `video-meta`, `voice-file`), `main/viewer-size.test.ts`, `main/viewer-buffer.test.ts`,
+  `apps/desktop/src/renderer/src/lib/{player,mediaVariant,mediaPriority,mediaBox,viewer,albumSend,albumLayout}.test.ts`, `lib/voice/oggOpus.test.ts`,
   `components/viewer/viewerMenu.test.ts` and `packages/mock-adapter/src/media.test.ts`; extend fixtures and these tests with any new send kind.
 
 ## 约束与坑
@@ -87,11 +89,23 @@ recipes: add-ipc-command, add-protocol-field, add-send-type, add-ui-feature, add
   minimize/restore, closes it on teardown, and raises itself explicitly for `定位到聊天位置` while leaving the viewer open. `.wx-viewer__image` must keep
   `flex: none; max-width: none; max-height: none` so zoom can outgrow the canvas, and only the full image's `onImageLoad` sets zoom dimensions, never
   `previewUrl`. Volume persists through `ui:getViewerVolume`/`ui:setViewerVolume`; mute is per window; animated GIFs loop without a transport bar.
+- **Video buffer shading.** The timeline paints three white levels in order: base track `--wx-player-track`, every known buffered range in
+  `--wx-player-buffered`, then played in `--wx-player-played`. `bufferedSpans` normalizes, clamps and merges live `<video>.buffered` ranges (including
+  disjoint ranges after seek) and returns none while duration is unknown; `VideoCanvas` refreshes on metadata/duration/loadeddata/progress/timeupdate/
+  suspend/seek. `mergeBufferedSpans` unions live runs with the remembered set and keeps the previous array when nothing changed, so only real additions
+  trigger `viewer:setBuffered`. Never substitute the file-transfer ratio for the decodable buffer.
+- **Remembered buffer runs.** Main's `viewerBufferedCache` (LRU, 256 files, process memory only) lets a reopened viewer paint runs the previous `<video>`
+  had loaded before TDLib serves them again: `VideoCanvas` reads `viewer:getBuffered` per file id and merges it with live runs. `viewer:setBuffered`
+  writes the union back after each real change. Clear the cache on `evt:mediaCleared` and account activation; never persist it to `ui.db`, and never
+  treat it as proof a range is still in the element's own buffer.
+- **Video loading hint.** Starting, resuming or stalling a stream (`loadstart`/`waiting` while the element lacks future data) shows the centered
+  `.wx-viewer__buffering` status: the shared `.wx-spinner` ring plus `加载中…`. It clears on `playing`/`canplay`, pause, ended or error, never takes
+  pointer events, and keeps the player bar visible while it is up. Colours are the shared `--wx-player-loading-*` tokens.
 
 ## 验证
 
 ```powershell
-pnpm vitest run apps/desktop/src/main/media apps/desktop/src/main/viewer-size.test.ts apps/desktop/src/renderer/src/lib/mediaVariant.test.ts apps/desktop/src/renderer/src/lib/mediaPriority.test.ts apps/desktop/src/renderer/src/lib/mediaBox.test.ts apps/desktop/src/renderer/src/lib/viewer.test.ts apps/desktop/src/renderer/src/lib/albumSend.test.ts apps/desktop/src/renderer/src/lib/albumLayout.test.ts apps/desktop/src/renderer/src/lib/voice/oggOpus.test.ts apps/desktop/src/renderer/src/components/viewer/viewerMenu.test.ts packages/mock-adapter/src/media.test.ts
+pnpm vitest run apps/desktop/src/main/media apps/desktop/src/main/viewer-size.test.ts apps/desktop/src/main/viewer-buffer.test.ts apps/desktop/src/renderer/src/lib/player.test.ts apps/desktop/src/renderer/src/lib/mediaVariant.test.ts apps/desktop/src/renderer/src/lib/mediaPriority.test.ts apps/desktop/src/renderer/src/lib/mediaBox.test.ts apps/desktop/src/renderer/src/lib/viewer.test.ts apps/desktop/src/renderer/src/lib/albumSend.test.ts apps/desktop/src/renderer/src/lib/albumLayout.test.ts apps/desktop/src/renderer/src/lib/voice/oggOpus.test.ts apps/desktop/src/renderer/src/components/viewer/viewerMenu.test.ts packages/mock-adapter/src/media.test.ts
 ```
 
 - `pwsh apps/desktop/scripts/launch-detached.ps1 -Mock`: send single/multiple 图片与视频 and a 发送文件, record/send and play 语音, watch upload progress

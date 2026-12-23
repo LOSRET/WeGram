@@ -182,6 +182,14 @@
   --wx-viewer-icon: #191919;
   --wx-viewer-sep: #dedede;
   --wx-viewer-bar-h: 40px;
+  /* Video player timeline: drawn over arbitrary footage, so both themes share
+     the same three white levels — base track, buffered ranges, played range. */
+  --wx-player-track: rgba(255, 255, 255, 0.3);
+  --wx-player-buffered: rgba(255, 255, 255, 0.58);
+  --wx-player-played: #ffffff;
+  --wx-player-loading-bg: rgba(0, 0, 0, 0.45);
+  --wx-player-loading-ink: #ffffff;
+  --wx-player-loading-track: rgba(255, 255, 255, 0.28);
 
   /* Login window (design doc §9.6), measured on the client's 280×373 sheet:
      #fafafa paper, #00c375 action green (bluer than --wx-brand), #304b82 links,

@@ -1,4 +1,4 @@
-import type { ViewerItem, ViewerState } from '@wegram/protocol'
+import type { ViewerBufferedSpan, ViewerItem, ViewerState } from '@wegram/protocol'
 import { AppError } from '@wegram/protocol'
 import { BrowserWindow } from 'electron'
 
@@ -11,6 +11,7 @@ import {
   showWhenReady,
 } from './app-window'
 import { VIEWER_MIN_H, VIEWER_MIN_W, viewerWindowSize } from './viewer-size'
+import { viewerBufferedCache } from './viewer-buffer'
 
 /** Height of the toolbar in the viewer window; also the titleBarOverlay height. */
 export const VIEWER_TOOLBAR_H = 40
@@ -137,6 +138,21 @@ export function closeViewer(): void {
 export function reloadViewer(): void {
   const win = getViewerWindow()
   if (win) win.webContents.reload()
+}
+
+/** The runs the last video element for this file had loaded (process lifetime). */
+export function getViewerBuffered(fileId: number): ViewerBufferedSpan[] {
+  return viewerBufferedCache.get(fileId)
+}
+
+/** Remembers the viewer's merged runs for the next time the file is opened. */
+export function setViewerBuffered(fileId: number, spans: readonly ViewerBufferedSpan[]): void {
+  viewerBufferedCache.set(fileId, spans)
+}
+
+/** 清理缓存 / account switch: none of the remembered runs are trustworthy any more. */
+export function clearViewerBuffered(): void {
+  viewerBufferedCache.clear()
 }
 
 export function isViewerWindow(win: BrowserWindow | null): boolean {

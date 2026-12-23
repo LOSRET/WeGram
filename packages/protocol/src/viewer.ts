@@ -63,3 +63,24 @@ export const viewerStateSchema = z.object({
   theme: appSettingsSchema.shape.theme,
 })
 export type ViewerState = z.infer<typeof viewerStateSchema>
+
+/**
+ * A slice of the viewer's timeline that was loaded by the video element, as
+ * 0…1 fractions of the clip. Main remembers these per file id only for the
+ * lifetime of this process, so reopening the viewer can paint the previously
+ * loaded runs before the fresh `<video>` element has reported them again.
+ */
+export const viewerBufferedSpanSchema = z
+  .object({
+    start: z.number().min(0).max(1),
+    end: z.number().min(0).max(1),
+  })
+  .refine((span) => span.end > span.start, { message: 'buffered span must be non-empty' })
+export type ViewerBufferedSpan = z.infer<typeof viewerBufferedSpanSchema>
+
+/** The remembered buffered runs for one file; at most 256 merged spans. */
+export const viewerBufferedSpansSchema = z.array(viewerBufferedSpanSchema).max(256)
+export const viewerBufferedStateSchema = z.object({
+  spans: viewerBufferedSpansSchema,
+})
+export type ViewerBufferedState = z.infer<typeof viewerBufferedStateSchema>

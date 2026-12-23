@@ -211,7 +211,16 @@
   left: 0;
   height: 2px;
   border-radius: 1px;
-  background: rgba(255, 255, 255, 0.3);
+  background: var(--wx-player-track);
+}
+
+/* The streamed-ahead part of the clip sits between the base track and the
+   played line, so its shade shows how much is loaded (design doc §9.5). */
+.wx-player__buffered {
+  position: absolute;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--wx-player-buffered);
 }
 
 .wx-player__played {
@@ -219,7 +228,7 @@
   left: 0;
   height: 2px;
   border-radius: 1px;
-  background: #fff;
+  background: var(--wx-player-played);
 }
 
 .wx-player__thumb {
@@ -358,6 +367,33 @@
 .wx-viewer__status--error {
   background: none;
   color: var(--wx-danger);
+}
+
+/* Stream buffering (design doc §9.5): a spinner and the loading words over the
+   footage. It never takes pointer events, so clicking through pauses playback. */
+.wx-viewer__buffering {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 18px;
+  border-radius: 10px;
+  background: var(--wx-player-loading-bg);
+  color: var(--wx-player-loading-ink);
+  font-size: 13px;
+  line-height: 1;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.wx-viewer__buffering .wx-spinner {
+  width: 24px;
+  height: 24px;
+  border-color: var(--wx-player-loading-track);
+  border-top-color: var(--wx-player-loading-ink);
 }
 
 /* 预览: the thumbnail board. The client docks it in its own window; here it is a

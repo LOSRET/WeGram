@@ -958,6 +958,10 @@ async function handle(channel: InvokeChannel, payload: unknown): Promise<unknown
       return undefined
     case 'viewer:init':
       return previewViewerState(settings.theme)
+    case 'viewer:getBuffered':
+      return { spans: [] }
+    case 'viewer:setBuffered':
+      return undefined
     case 'viewer:save':
     case 'viewer:copy':
     case 'viewer:reveal':

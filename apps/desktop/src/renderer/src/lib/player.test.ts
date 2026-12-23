@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  bufferedSpans,
+  type BufferedRangeList,
   DEFAULT_VOLUME,
   isSilent,
+  mergeBufferedSpans,
   PLAYBACK_RATES,
   playerClock,
   progressRatio,
@@ -12,6 +15,14 @@ import {
   volumeAtPoint,
   VOLUME_STEP,
 } from './player'
+
+function rangeList(...spans: [number, number][]): BufferedRangeList {
+  return {
+    length: spans.length,
+    start: (index) => spans[index]?.[0] ?? Number.NaN,
+    end: (index) => spans[index]?.[1] ?? Number.NaN,
+  }
+}
 
 describe('playerClock', () => {
   it('pads to mm:ss like the client', () => {
@@ -48,6 +59,87 @@ describe('progressRatio', () => {
   it('never leaves 0…1', () => {
     expect(progressRatio(20, 10)).toBe(1)
     expect(progressRatio(-1, 10)).toBe(0)
+  })
+})
+
+describe('bufferedSpans', () => {
+  it('turns the element buffer into fractions of the clip', () => {
+    const spans = bufferedSpans(rangeList([1, 4], [7, 9]), 10)
+    expect(spans).toHaveLength(2)
+    expect(spans[0]?.start).toBeCloseTo(0.1)
+    expect(spans[0]?.end).toBeCloseTo(0.4)
+    expect(spans[1]?.start).toBeCloseTo(0.7)
+    expect(spans[1]?.end).toBeCloseTo(0.9)
+  })
+
+  it('sorts and merges overlapping or touching ranges so they paint without seams', () => {
+    const spans = bufferedSpans(rangeList([7, 9], [0, 2], [1.5, 4], [4, 6]), 10)
+    expect(spans).toHaveLength(2)
+    expect(spans[0]?.start).toBe(0)
+    expect(spans[0]?.end).toBeCloseTo(0.6)
+    expect(spans[1]?.start).toBeCloseTo(0.7)
+    expect(spans[1]?.end).toBeCloseTo(0.9)
+  })
+
+  it('clamps ranges to the clip and drops empty, inverted or non-finite spans', () => {
+    const spans = bufferedSpans(rangeList([-2, 3], [5, 5], [8, 2], [5, 15], [0, Number.NaN]), 10)
+    expect(spans).toHaveLength(2)
+    expect(spans[0]).toEqual({ start: 0, end: 0.3 })
+    expect(spans[1]).toEqual({ start: 0.5, end: 1 })
+  })
+
+  it('draws no buffer while the duration or the range list is unknown', () => {
+    expect(bufferedSpans(rangeList([0, 10]), 0)).toEqual([])
+    expect(bufferedSpans(rangeList([0, 10]), Number.NaN)).toEqual([])
+    expect(bufferedSpans(rangeList([0, 10]), Number.POSITIVE_INFINITY)).toEqual([])
+    expect(bufferedSpans(null, 10)).toEqual([])
+    expect(bufferedSpans(undefined, 10)).toEqual([])
+    expect(bufferedSpans({ length: 0, start: () => 0, end: () => 0 }, 10)).toEqual([])
+  })
+})
+
+describe('mergeBufferedSpans', () => {
+  it('keeps old runs and adds newly buffered ones in timeline order', () => {
+    const previous = [{ start: 0.6, end: 0.8 }]
+    expect(mergeBufferedSpans(previous, [{ start: 0.1, end: 0.3 }])).toEqual([
+      { start: 0.1, end: 0.3 },
+      { start: 0.6, end: 0.8 },
+    ])
+  })
+
+  it('joins touching and overlapping runs from the two sources', () => {
+    const previous = [
+      { start: 0.1, end: 0.3 },
+      { start: 0.5, end: 0.7 },
+    ]
+    expect(
+      mergeBufferedSpans(previous, [
+        { start: 0.25, end: 0.55 },
+        { start: 0.7, end: 0.9 },
+      ]),
+    ).toEqual([{ start: 0.1, end: 0.9 }])
+  })
+
+  it('returns the same array when nothing new arrived', () => {
+    const previous = [{ start: 0, end: 0.5 }]
+    expect(mergeBufferedSpans(previous, [])).toBe(previous)
+    expect(mergeBufferedSpans(previous, [{ start: 0.1, end: 0.4 }])).toBe(previous)
+  })
+
+  it('clamps and drops nonsense from either source', () => {
+    const previous = [{ start: 0.4, end: 0.6 }]
+    expect(
+      mergeBufferedSpans(previous, [
+        { start: -1, end: 0.2 },
+        { start: 0.8, end: 2 },
+        { start: 0.7, end: 0.7 },
+        { start: Number.NaN, end: 0.9 },
+      ]),
+    ).toEqual([
+      { start: 0, end: 0.2 },
+      { start: 0.4, end: 0.6 },
+      { start: 0.8, end: 1 },
+    ])
   })
 })
 

@@ -57,6 +57,7 @@ import { createTray, destroyTray, setTraySummary } from './tray'
 import { createLogger } from './util'
 import { closeSettingsWindow, setSettingsTheme } from './settings-window'
 import {
+  clearViewerBuffered,
   closeViewer,
   hideViewerWithShell,
   reloadViewer,
@@ -433,6 +434,8 @@ async function bootstrap(): Promise<void> {
    * event stream describe.
    */
   function activateAccount(runtime: AccountRuntime): void {
+    // File ids are per account and the viewer is about to switch adapters.
+    clearViewerBuffered()
     adapter = runtime.adapter
     lastConnection = runtime.connection
     // The old account's conversation is gone; a toast for that chat must not be
@@ -533,6 +536,7 @@ async function bootstrap(): Promise<void> {
          */
         onMediaCleared: () => {
           bus?.publish('evt:mediaCleared', {})
+          clearViewerBuffered()
           reloadViewer()
         },
       }),

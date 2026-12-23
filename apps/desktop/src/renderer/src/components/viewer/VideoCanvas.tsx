@@ -1,12 +1,16 @@
 import type { ViewerItem } from '@wegram/protocol'
 import { useCallback, useEffect, useRef, useState, type PointerEvent } from 'react'
 
+import { invoke } from '../../lib/ipc'
 import {
+  bufferedSpans,
+  mergeBufferedSpans,
   PLAYBACK_RATES,
   playerClock,
   progressRatio,
   seekTarget,
   timeAtRatio,
+  type BufferedSpan,
   type PlaybackRate,
 } from '../../lib/player'
 import { elementSize, fitScale, type Size } from '../../lib/zoom'
@@ -55,6 +59,8 @@ export function VideoCanvas({
   const [playing, setPlaying] = useState(false)
   const [current, setCurrent] = useState(0)
   const [duration, setDuration] = useState(item.duration ?? 0)
+  const [buffered, setBuffered] = useState<BufferedSpan[]>([])
+  const [loading, setLoading] = useState(false)
   const [rate, setRate] = useState<PlaybackRate>(1)
   const { volume, muted, setVolume, commit, step, toggleMute } = useViewerVolume()
   /** A GIF has no transport: it loops, and the bar would only cover it. */
@@ -85,6 +91,28 @@ export function VideoCanvas({
     setDuration(item.duration ?? 0)
   }, [item.fileId, item.duration])
 
+  // The viewer window reloads whenever it is reopened, but the main process
+  // still remembers what this file had loaded: seed those runs before the new
+  // element reports its own, then add to them instead of replacing them.
+  useEffect(() => {
+    let alive = true
+    void invoke('viewer:getBuffered', { fileId: item.fileId })
+      .then(({ spans }) => {
+        if (alive) setBuffered((known) => mergeBufferedSpans(known, spans))
+      })
+      .catch(() => undefined)
+    return () => {
+      alive = false
+    }
+  }, [item.fileId])
+
+  useEffect(() => {
+    if (buffered.length === 0) return
+    void invoke('viewer:setBuffered', { fileId: item.fileId, spans: buffered }).catch(
+      () => undefined,
+    )
+  }, [buffered, item.fileId])
+
   const play = useCallback(() => {
     const video = videoRef.current
     if (!video) return
@@ -105,6 +133,18 @@ export function VideoCanvas({
     video.currentTime = target
     setCurrent(target)
   }, [])
+
+  // `<video>.buffered` is the stream the element can actually play: repaint the
+  // lighter buffer span whenever a download, seek or metadata update moves it.
+  const refreshBuffered = useCallback(
+    (video: HTMLVideoElement) => {
+      const total =
+        Number.isFinite(video.duration) && video.duration > 0 ? video.duration : duration
+      const live = bufferedSpans(video.buffered, total)
+      setBuffered((known) => mergeBufferedSpans(known, live))
+    },
+    [duration],
+  )
 
   useEffect(() => {
     const video = videoRef.current
@@ -164,7 +204,7 @@ export function VideoCanvas({
     }
     // A paused clip keeps its controls: hiding them would leave a still frame,
     // and the bar must never vanish from under the pointer that is using it.
-    if (!playing || menu || dragging || hovering) {
+    if (!playing || loading || menu || dragging || hovering) {
       setChrome(true)
       return
     }
@@ -175,7 +215,7 @@ export function VideoCanvas({
         hideTimer.current = null
       }
     }
-  }, [playing, menu, dragging, hovering, armHide])
+  }, [playing, loading, menu, dragging, hovering, armHide])
 
   useEffect(
     () => () => {
@@ -233,13 +273,41 @@ export function VideoCanvas({
               : { maxWidth: '100%', maxHeight: '100%' }
           }
           onClick={toggle}
-          onPlay={() => setPlaying(true)}
-          onPause={() => setPlaying(false)}
+          onLoadStart={() => setLoading(true)}
+          onPlay={(event) => {
+            setPlaying(true)
+            if (event.currentTarget.readyState < 3) setLoading(true)
+          }}
+          onPlaying={() => setLoading(false)}
+          onWaiting={() => setLoading(true)}
+          onPause={() => {
+            setPlaying(false)
+            setLoading(false)
+          }}
           onEnded={() => {
             setPlaying(false)
+            setLoading(false)
             setChrome(true)
           }}
-          onTimeUpdate={(event) => setCurrent(event.currentTarget.currentTime)}
+          onTimeUpdate={(event) => {
+            setCurrent(event.currentTarget.currentTime)
+            refreshBuffered(event.currentTarget)
+          }}
+          onProgress={(event) => refreshBuffered(event.currentTarget)}
+          onLoadedData={(event) => refreshBuffered(event.currentTarget)}
+          onSuspend={(event) => refreshBuffered(event.currentTarget)}
+          onDurationChange={(event) => {
+            const video = event.currentTarget
+            if (Number.isFinite(video.duration)) setDuration(video.duration)
+            refreshBuffered(video)
+          }}
+          onSeeking={(event) => refreshBuffered(event.currentTarget)}
+          onSeeked={(event) => refreshBuffered(event.currentTarget)}
+          onCanPlay={(event) => {
+            refreshBuffered(event.currentTarget)
+            setLoading(false)
+          }}
+          onError={() => setLoading(false)}
           onLoadedMetadata={(event) => {
             const video = event.currentTarget
             if (Number.isFinite(video.duration)) setDuration(video.duration)
@@ -249,8 +317,16 @@ export function VideoCanvas({
               setClip({ width: video.videoWidth / ratio, height: video.videoHeight / ratio })
             }
             video.playbackRate = rate
+            refreshBuffered(video)
           }}
         />
+      ) : null}
+
+      {url && loading ? (
+        <div className="wx-viewer__buffering" role="status">
+          <span className="wx-spinner" aria-hidden />
+          <span>加载中…</span>
+        </div>
       ) : null}
 
       <div
@@ -282,6 +358,16 @@ export function VideoCanvas({
           onPointerUp={onTrackPointerUp}
           onPointerCancel={onTrackPointerUp}
         >
+          {buffered.map((span) => (
+            <span
+              key={`${span.start}:${span.end}`}
+              className="wx-player__buffered"
+              style={{
+                left: `${span.start * 100}%`,
+                width: `${(span.end - span.start) * 100}%`,
+              }}
+            />
+          ))}
           <span className="wx-player__played" style={{ width: `${ratio * 100}%` }} />
           <span className="wx-player__thumb" style={{ left: `${ratio * 100}%` }} />
         </div>

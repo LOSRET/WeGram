@@ -46,7 +46,12 @@ import {
   proxyTestResultSchema,
   RECENT_EMOJI_LIMIT,
 } from './settings'
-import { viewerItemsSchema, viewerStateSchema } from './viewer'
+import {
+  viewerBufferedSpansSchema,
+  viewerBufferedStateSchema,
+  viewerItemsSchema,
+  viewerStateSchema,
+} from './viewer'
 import {
   commentAccessSchema,
   commentJoinResultSchema,
@@ -259,6 +264,8 @@ export const invokeChannels = [
   'login:close',
   'viewer:open',
   'viewer:init',
+  'viewer:getBuffered',
+  'viewer:setBuffered',
   'viewer:save',
   'viewer:copy',
   'viewer:reveal',
@@ -715,6 +722,15 @@ export const invokeSchemas = {
   },
   /** Called by the viewer window itself to learn what it has to show. */
   'viewer:init': { request: noPayload, response: viewerStateSchema },
+  /** Remembered buffered runs for one file, per process (design doc §9.5). */
+  'viewer:getBuffered': {
+    request: z.object({ fileId: z.number().int().positive() }),
+    response: viewerBufferedStateSchema,
+  },
+  'viewer:setBuffered': {
+    request: z.object({ fileId: z.number().int().positive(), spans: viewerBufferedSpansSchema }),
+    response: noPayload,
+  },
   /** 保存: a real Save-As dialog for the media file, extension preserved. */
   'viewer:save': {
     request: z.object({ fileId: z.number().int() }),
