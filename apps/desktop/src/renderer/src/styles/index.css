@@ -27,6 +27,8 @@
 @import './contacts.css';
 @import './message-rows.css';
 @import './comments.css';
+/* 置顶消息列表: the page the pinned bar opens (design doc §9.14). */
+@import './pinned.css';
 @import './composer.css';
 @import './controls.css';
 @import './login.css';

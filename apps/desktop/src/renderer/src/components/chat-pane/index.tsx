@@ -24,6 +24,8 @@ import { ChatHeader } from './ChatHeader'
 import { ChatInfoPanel } from './ChatInfoPanel'
 import { usePinnedMessage } from './usePinnedMessage'
 import { PinnedBar } from './PinnedBar'
+import { PinnedPanel } from './PinnedPanel'
+import { PINNED_PANEL_ANIM_MS } from '../../lib/pinned'
 import { COMMENT_PANEL_ANIM_MS, commentKey } from '../../lib/comments'
 import { useSlidingPanel } from '../../lib/useSlidingPanel'
 import { CommentPanel } from './CommentPanel'
@@ -123,6 +125,15 @@ export function ChatPane() {
   /** The full-pane discussion view (design doc §9.8); it keeps its message while it slides. */
   const comments = useSlidingPanel<Message>(COMMENT_PANEL_ANIM_MS)
   const { open: openCommentsPanel, close: closeComments, reset: resetComments } = comments
+  /**
+   * 置顶消息列表 (design doc §9.14): the page the pinned bar opens, sliding over
+   * the transcript like 评论 while the transcript underneath keeps its place.
+   */
+  const pinsPage = useSlidingPanel<undefined>(PINNED_PANEL_ANIM_MS)
+  const { open: openPinsPage, close: closePins, reset: resetPins, isOpen: pinsOpen } = pinsPage
+  const openPins = useCallback((): void => {
+    openPinsPage(undefined)
+  }, [openPinsPage])
 
   const openInfo = useCallback((): void => {
     openInfoPanel(undefined)
@@ -187,6 +198,10 @@ export function ChatPane() {
    */
   const isForum = chat?.forum === true
   const topicId = isForum ? activeTopicId : null
+  /** Another conversation (or another topic) owns another pinned list. */
+  useEffect(() => {
+    resetPins()
+  }, [activeChatId, topicId, resetPins])
   const topic =
     topicId === null
       ? null
@@ -532,7 +547,7 @@ export function ChatPane() {
       {pinned ? (
         <PinnedBar
           pinned={pinned}
-          onLocate={() => useAppStore.getState().requestLocate(chat.id, pinned.messageId)}
+          onOpen={openPins}
           onUnpin={() => {
             void setPinnedMessage(null)
           }}
@@ -749,6 +764,23 @@ export function ChatPane() {
           }
           open={comments.isOpen}
           onClose={closeComments}
+          onOpenStickerSet={setStickerSetId}
+        />
+      ) : null}
+
+      {pinsPage.panel ? (
+        <PinnedPanel
+          /* Not `${chat.id}:${topicId}` — that is MessageList's sibling key. */
+          key={`pinned:${chat.id}:${topicId ?? 0}`}
+          chat={chat}
+          topicId={topicId}
+          open={pinsOpen}
+          onClose={closePins}
+          onPick={(message) => {
+            closePins()
+            useAppStore.getState().requestLocate(chat.id, message.id)
+          }}
+          onOpenComments={openComments}
           onOpenStickerSet={setStickerSetId}
         />
       ) : null}

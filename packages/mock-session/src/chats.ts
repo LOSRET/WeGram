@@ -102,3 +102,71 @@ export function pinnedMessageFrom(
 ): { messageId: number; text: string } {
   return { messageId, text: message?.text || `[${message?.kind ?? '消息'}]` }
 }
+
+/** A fake's pins per chat/topic: newest pin first, each message at most once. */
+export type FakePinStack<P> = Map<string, P[]>
+
+export function pinnedMessageStack<P extends { messageId: number }>(
+  pins: Map<string, P[]>,
+  chatId: number,
+  topicId?: number,
+): readonly P[] {
+  return pins.get(chatPinKey(chatId, topicId)) ?? []
+}
+
+/** 置顶: an already pinned message moves to the top (Telegram's newest pin). */
+export function pinFakeMessage<P extends { messageId: number }>(
+  pins: Map<string, P[]>,
+  chatId: number,
+  topicId: number | undefined,
+  pinned: P,
+): void {
+  const key = chatPinKey(chatId, topicId)
+  const rest = (pins.get(key) ?? []).filter((item) => item.messageId !== pinned.messageId)
+  pins.set(key, [pinned, ...rest])
+}
+
+/**
+ * 取消置顶: `null` removes the newest pin (what the bar's × does); an id removes
+ * that pin. Answers the removed row, or null when it was not pinned.
+ */
+export function unpinFakeMessage<P extends { messageId: number }>(
+  pins: Map<string, P[]>,
+  chatId: number,
+  topicId: number | undefined,
+  messageId: number | null,
+): P | null {
+  const key = chatPinKey(chatId, topicId)
+  const current = pins.get(key) ?? []
+  const index = messageId === null ? 0 : current.findIndex((item) => item.messageId === messageId)
+  const removed = current[index]
+  if (removed === undefined) return null
+  const rest = current.filter((_, i) => i !== index)
+  if (rest.length === 0) pins.delete(key)
+  else pins.set(key, rest)
+  return removed
+}
+
+/**
+ * One page of a fake's pinned messages in TDLib's order — newest message first,
+ * older than `fromMessageId` — with the id the next page starts from (0 = end).
+ */
+export function pinnedMessagePage<P extends { messageId: number }>(
+  pins: Map<string, P[]>,
+  chatId: number,
+  topicId: number | undefined,
+  fromMessageId = 0,
+  limit = 50,
+): { ids: number[]; nextFromMessageId: number; total: number } {
+  const all = [
+    ...new Set(pinnedMessageStack(pins, chatId, topicId).map((item) => item.messageId)),
+  ].sort((a, b) => b - a)
+  const older = fromMessageId > 0 ? all.filter((id) => id < fromMessageId) : all
+  const ids = older.slice(0, limit)
+  const last = ids[ids.length - 1]
+  return {
+    ids,
+    nextFromMessageId: older.length > limit && last !== undefined ? last : 0,
+    total: all.length,
+  }
+}

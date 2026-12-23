@@ -7,8 +7,13 @@ import {
   chatPinKey,
   fakeJoinState,
   listedChatMembers,
+  pinFakeMessage,
+  pinnedMessagePage,
   pinnedMessageFrom,
+  pinnedMessageStack,
+  unpinFakeMessage,
 } from './chats'
+import type { FakePinStack } from './chats'
 
 const message = (
   senderId: number,
@@ -100,5 +105,42 @@ describe('pins', () => {
       text: '[photo]',
     })
     expect(pinnedMessageFrom(undefined, 3)).toEqual({ messageId: 3, text: '[消息]' })
+  })
+
+  const pinned = (messageId: number) => ({ messageId, text: `m${messageId}` })
+
+  it('stacks several pins newest first and moves a re-pin to the top', () => {
+    const pins: FakePinStack<{ messageId: number; text: string }> = new Map()
+    pinFakeMessage(pins, 5, undefined, pinned(10))
+    pinFakeMessage(pins, 5, undefined, pinned(20))
+    expect(pinnedMessageStack(pins, 5).map((item) => item.messageId)).toEqual([20, 10])
+    pinFakeMessage(pins, 5, undefined, pinned(10))
+    expect(pinnedMessageStack(pins, 5).map((item) => item.messageId)).toEqual([10, 20])
+    // A forum topic keeps its own stack.
+    pinFakeMessage(pins, 5, 7, pinned(31))
+    expect(pinnedMessageStack(pins, 5, 7).map((item) => item.messageId)).toEqual([31])
+    expect(pinnedMessageStack(pins, 5).map((item) => item.messageId)).toEqual([10, 20])
+  })
+
+  it('unpins the newest pin (null) or a named one, dropping an empty stack', () => {
+    const pins: FakePinStack<{ messageId: number; text: string }> = new Map()
+    pinFakeMessage(pins, 5, undefined, pinned(10))
+    pinFakeMessage(pins, 5, undefined, pinned(20))
+    expect(unpinFakeMessage(pins, 5, undefined, null)?.messageId).toBe(20)
+    expect(unpinFakeMessage(pins, 5, undefined, 10)?.messageId).toBe(10)
+    expect(pinnedMessageStack(pins, 5)).toEqual([])
+    expect(pins.has('5')).toBe(false)
+    expect(unpinFakeMessage(pins, 5, undefined, null)).toBeNull()
+  })
+
+  it('pages pinned messages newest message first with TDLib-like cursors', () => {
+    const pins: FakePinStack<{ messageId: number; text: string }> = new Map()
+    for (const id of [5, 9, 2, 12, 7]) pinFakeMessage(pins, 5, undefined, pinned(id))
+    const first = pinnedMessagePage(pins, 5, undefined, 0, 2)
+    expect(first).toEqual({ ids: [12, 9], nextFromMessageId: 9, total: 5 })
+    const second = pinnedMessagePage(pins, 5, undefined, first.nextFromMessageId, 2)
+    expect(second).toEqual({ ids: [7, 5], nextFromMessageId: 5, total: 5 })
+    const third = pinnedMessagePage(pins, 5, undefined, second.nextFromMessageId, 2)
+    expect(third).toEqual({ ids: [2], nextFromMessageId: 0, total: 5 })
   })
 })

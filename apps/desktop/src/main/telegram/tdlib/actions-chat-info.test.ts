@@ -6,6 +6,7 @@ import {
   leaveChat,
   listMembers,
   pinnedMessage,
+  pinnedMessages,
   setPinnedMessage,
   setChatPinned,
   setChatTitle,
@@ -300,6 +301,68 @@ describe('setPinnedMessage', () => {
 
     await expect(setPinnedMessage(deps, 5, null)).resolves.toBeNull()
     expect(calls.map((call) => call._)).toEqual(['getChatPinnedMessage'])
+  })
+})
+
+describe('pinnedMessages', () => {
+  const rawPin = (id: number, text: string): TdObject => ({
+    id,
+    chat_id: -1001,
+    date: id,
+    is_outgoing: false,
+    sender_id: { _: 'messageSenderUser', user_id: 7 },
+    content: { _: 'messageText', text: { _: 'formattedText', text } },
+  })
+
+  it('asks for the pinned filter and keeps the cursor and total', async () => {
+    const { deps, calls } = makeDeps((method) => {
+      if (method._ === 'searchChatMessages') {
+        return {
+          _: 'foundChatMessages',
+          total_count: 3,
+          next_from_message_id: 70,
+          messages: [rawPin(90, 'new'), rawPin(80, 'mid')],
+        }
+      }
+      throw new Error(`unexpected ${String(method._)}`)
+    })
+
+    const answer = await pinnedMessages(deps, { chatId: -1001 })
+    expect(answer.messages.map((message) => [message.id, message.text])).toEqual([
+      [90, 'new'],
+      [80, 'mid'],
+    ])
+    expect(answer.nextFromMessageId).toBe(70)
+    expect(answer.total).toBe(3)
+    expect(calls[0]).toMatchObject({
+      _: 'searchChatMessages',
+      chat_id: -1001,
+      topic_id: null,
+      query: '',
+      sender_id: null,
+      from_message_id: 0,
+      offset: 0,
+      filter: { _: 'searchMessagesFilterPinned' },
+    })
+  })
+
+  it('passes the topic and the cursor for an older page', async () => {
+    const { deps, calls } = makeDeps((method) => {
+      if (method._ === 'searchChatMessages') {
+        return { _: 'foundChatMessages', total_count: -1, next_from_message_id: 0, messages: [] }
+      }
+      throw new Error(`unexpected ${String(method._)}`)
+    })
+
+    await expect(
+      pinnedMessages(deps, { chatId: -1001, topicId: 7, fromMessageId: 70 }),
+    ).resolves.toEqual({ messages: [], nextFromMessageId: 0, total: -1 })
+    expect(calls[0]).toMatchObject({
+      _: 'searchChatMessages',
+      topic_id: { _: 'messageTopicForum', forum_topic_id: 7 },
+      from_message_id: 70,
+      filter: { _: 'searchMessagesFilterPinned' },
+    })
   })
 })
 

@@ -1,5 +1,7 @@
 import { z } from 'zod'
 
+import { messageSchema } from './dto'
+
 /**
  * The chat domain's DTOs (design doc §6; the 聊天信息 rows are §9.9).
  *
@@ -96,6 +98,18 @@ export const chatPinnedMessageSchema = z.object({
   text: z.string(),
 })
 export type ChatPinnedMessage = z.infer<typeof chatPinnedMessageSchema>
+
+/**
+ * 置顶消息列表: one page of every message a chat (or forum topic) has pinned,
+ * newest message first — the page the pinned bar opens. `nextFromMessageId` is
+ * TDLib's own cursor (0 = exhausted); `total` is approximate (-1 = unknown).
+ */
+export const chatPinnedMessagesPageSchema = z.object({
+  messages: z.array(messageSchema),
+  nextFromMessageId: z.number().int(),
+  total: z.number().int(),
+})
+export type ChatPinnedMessagesPage = z.infer<typeof chatPinnedMessagesPageSchema>
 
 /**
  * 群二维码's payload: the invite link a phone can open. `expiresAt` is Unix

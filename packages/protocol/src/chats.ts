@@ -6,6 +6,7 @@ import {
   chatJoinStateSchema,
   chatMemberSchema,
   chatPinnedMessageSchema,
+  chatPinnedMessagesPageSchema,
   chatSummarySchema,
 } from './chat'
 import { chatTopicSchema, topicCursorSchema, topicIconSchema, topicPageSchema } from './topic'
@@ -86,6 +87,12 @@ export const chatInvokeChannels = [
   'chats:leave',
   /** 群公告: the newest pinned message, or `null` when nothing is pinned. */
   'chats:pinned',
+  /**
+   * 置顶消息列表 (design doc §9.14): every pinned message of the chat or forum
+   * topic, newest first, one page at a time. TDLib's `searchChatMessages` with
+   * `searchMessagesFilterPinned`; `fromMessageId` is the previous page's cursor.
+   */
+  'chats:pinnedMessages',
   /**
    * 添加成员: TDLib `addChatMembers` for one person resolved from an @username
    * (a bot is added exactly this way — it has no invite-link flow). Answers the
@@ -217,6 +224,16 @@ export const chatInvokeSchemas = {
       topicId: z.number().int().positive().optional(),
     }),
     response: chatPinnedMessageSchema.nullable(),
+  },
+  'chats:pinnedMessages': {
+    request: z.object({
+      chatId: z.number().int(),
+      /** 话题: a forum topic's own pinned messages; absent is the whole chat. */
+      topicId: z.number().int().positive().optional(),
+      /** TDLib's `next_from_message_id`; omitted for the newest page. */
+      fromMessageId: z.number().int().nonnegative().optional(),
+    }),
+    response: chatPinnedMessagesPageSchema,
   },
   'chats:setPinnedMessage': {
     request: z.object({

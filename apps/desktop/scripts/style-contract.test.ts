@@ -15,6 +15,7 @@ import {
   STACK_MAX_FRACTION,
   STACK_MAX_WIDTH,
 } from '../src/renderer/src/lib/listMetrics'
+import { PINNED_PANEL_ANIM_MS } from '../src/renderer/src/lib/pinned'
 import { TOPICS_PAGE_ANIM_MS } from '../src/renderer/src/lib/topics'
 
 /**
@@ -126,6 +127,12 @@ describe('style contract', () => {
 
   it('keeps the panel slide equal to COMMENT_PANEL_ANIM_MS', () => {
     expect(transformMs(read('comments.css'))).toBe(COMMENT_PANEL_ANIM_MS)
+  })
+
+  it('keeps the 置顶消息 page slide equal to PINNED_PANEL_ANIM_MS', () => {
+    expect(propertyMs(read('pinned.css'), '.wx-pinned-page {', 'transform')).toBe(
+      PINNED_PANEL_ANIM_MS,
+    )
   })
 
   it('keeps the 聊天信息 slide equal to INFO_PANEL_ANIM_MS', () => {

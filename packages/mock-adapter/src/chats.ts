@@ -3,11 +3,14 @@ import {
   applyChatCleared,
   canFakeGetMembers,
   canFakePost,
-  chatPinKey,
   fakeJoinState,
   listedChatMembers,
+  pinFakeMessage,
+  pinnedMessagePage,
   pinnedMessageFrom,
+  pinnedMessageStack,
   sortChatList,
+  unpinFakeMessage,
 } from '@wegram/mock-session'
 import { AppError } from '@wegram/protocol'
 import type {
@@ -16,6 +19,7 @@ import type {
   ChatJoinState,
   ChatMember,
   ChatPinnedMessage,
+  ChatPinnedMessagesPage,
   ChatSummary,
   PeerStatus,
 } from '@wegram/protocol'
@@ -310,6 +314,11 @@ export interface MockChatApi {
   setTitle(chatId: number, title: string): Promise<ChatSummary>
   leave(chatId: number): Promise<void>
   pinnedMessage(chatId: number, topicId?: number): Promise<ChatPinnedMessage | null>
+  pinnedMessages(input: {
+    chatId: number
+    topicId?: number
+    fromMessageId?: number
+  }): Promise<ChatPinnedMessagesPage>
   setPinnedMessage(
     chatId: number,
     messageId: number | null,
@@ -326,10 +335,11 @@ export function createMockChats(
 ): MockChatApi {
   const store: MockChatStore = { fixtures, emit }
   /**
-   * `chatId` or `chatId:topicId` → the one message that place has pinned (the
-   * fixture pins nothing). A forum topic keeps its own pin, like TDLib.
+   * `chatId` or `chatId:topicId` → the messages that place has pinned, newest pin
+   * first (the fixture pins nothing). A forum topic keeps its own pins, like
+   * TDLib, and Telegram allows several pins per chat.
    */
-  const pins = new Map<string, ChatPinnedMessage>()
+  const pins: Map<string, ChatPinnedMessage[]> = new Map()
   return {
     listChats: async (input) => listMockChats(store, input),
     /**
@@ -357,18 +367,36 @@ export function createMockChats(
     setTitle: async (chatId, title) => setMockTitle(store, chatId, title),
     leave: async (chatId) => leaveMockChat(store, chatId),
     pinnedMessage: async (chatId, topicId) =>
-      pins.get(chatPinKey(chatId, topicId)) ?? (topicId === undefined ? mockPinnedMessage() : null),
+      pinnedMessageStack(pins, chatId, topicId)[0] ??
+      (topicId === undefined ? mockPinnedMessage() : null),
+    pinnedMessages: async (input) => {
+      const fixture = requireFixture(store, input.chatId)
+      const page = pinnedMessagePage(pins, input.chatId, input.topicId, input.fromMessageId ?? 0)
+      const byId = new Map(fixture.messages.map((message) => [message.id, message]))
+      return {
+        messages: page.ids.flatMap((id) => {
+          const message = byId.get(id)
+          return message ? [message] : []
+        }),
+        nextFromMessageId: page.nextFromMessageId,
+        total: page.total,
+      }
+    },
     setPinnedMessage: async (chatId, messageId, topicId) => {
       const fixture = requireFixture(store, chatId)
       if (messageId === null) {
-        pins.delete(chatPinKey(chatId, topicId))
-        return null
+        unpinFakeMessage(pins, chatId, topicId, null)
+      } else {
+        const message = fixture.messages.find((item) => item.id === messageId)
+        if (!message) throw new AppError('internal', `Unknown mock message ${messageId}`)
+        pinFakeMessage(pins, chatId, topicId, pinnedMessageFrom(message, messageId))
       }
-      const message = fixture.messages.find((item) => item.id === messageId)
-      if (!message) throw new AppError('internal', `Unknown mock message ${messageId}`)
-      const pinned: ChatPinnedMessage = pinnedMessageFrom(message, messageId)
-      pins.set(chatPinKey(chatId, topicId), pinned)
-      return pinned
+      const newest = pinnedMessageStack(pins, chatId, topicId)[0]
+      if (newest === undefined) return null
+      return pinnedMessageFrom(
+        fixture.messages.find((item) => item.id === newest.messageId),
+        newest.messageId,
+      )
     },
     inviteLink: async (chatId, temporary) => mockInviteLink(chatId, temporary),
     userStatus: async (userId) => mockUserStatus(store, userId),

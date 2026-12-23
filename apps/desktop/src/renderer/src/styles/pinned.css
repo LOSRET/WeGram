@@ -1,0 +1,132 @@
+/* ---------- 置顶消息列表 (design doc §9.14) ---------- */
+
+/* The page slides over the transcript inside the chat pane. A clip layer, mounted
+   with the page, keeps the slide inside the chat column without touching the
+   pane's own overflow (the transcript's virtualiser re-measures on that). The
+   transcript stays mounted underneath, so 返回 lands on the exact scroll
+   position the reader left. */
+.wx-pinned-clip {
+  position: absolute;
+  inset: 0;
+  /* Under the discussion view (20) so a pinned post's 评论 opens above this page,
+     and above 聊天信息 (10) / the base profile sheet (5). */
+  z-index: 19;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.wx-pinned-page {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--wx-pane);
+  box-shadow: -14px 0 32px rgba(0, 0, 0, 0.1);
+  transform: translateX(100%);
+  transition: transform 0.25s cubic-bezier(0.22, 0.8, 0.2, 1);
+  will-change: transform;
+  pointer-events: auto;
+}
+
+.wx-pinned-page.is-open {
+  transform: translateX(0);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wx-pinned-page {
+    transition: none;
+  }
+}
+
+.wx-pinned-page__header {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: var(--wx-pane-head-h);
+  flex: 0 0 var(--wx-pane-head-h);
+  padding: 0 14px 0 8px;
+  border-bottom: 1px solid var(--wx-pane-line);
+  background: var(--wx-pane);
+  user-select: none;
+}
+
+.wx-pinned-page__back {
+  width: 34px;
+}
+
+.wx-pinned-page__titles {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+}
+
+.wx-pinned-page__title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 20px;
+  color: var(--wx-text);
+}
+
+.wx-pinned-page__subtitle {
+  font-size: 11px;
+  line-height: 14px;
+  color: var(--wx-text-secondary);
+}
+
+.wx-pinned-page__body {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.wx-pinned-page__scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-anchor: none;
+}
+
+.wx-pinned-page__list {
+  display: flex;
+  flex-direction: column;
+  padding: 8px 18px 16px;
+}
+
+.wx-pinned-page__hint {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 12px 0;
+  font-size: 12px;
+  color: var(--wx-text-secondary);
+}
+
+.wx-pinned-page__retry {
+  border: none;
+  background: transparent;
+  color: var(--wx-link);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+/* One pinned message, drawn with the transcript's own row: avatar, sender,
+   bubble and media. The whole row is the 定位到原消息 target; buttons, links and
+   media inside the row keep their own clicks. */
+.wx-pinned-page__row {
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.wx-pinned-page__row:focus-visible {
+  outline: 2px solid var(--wx-brand);
+  outline-offset: -2px;
+}
+
+.wx-pinned-page__list .wx-message-more {
+  display: none;
+}

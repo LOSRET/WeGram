@@ -2,13 +2,16 @@ import {
   applyChatCleared,
   canFakeGetMembers,
   canFakePost,
-  chatPinKey,
   fakeJoinState,
   listedChatMembers,
+  pinFakeMessage,
+  pinnedMessagePage,
   pinnedMessageFrom,
+  pinnedMessageStack,
   searchChatRows,
   searchMessageRows,
   searchMessagesInScope,
+  unpinFakeMessage,
 } from '@wegram/mock-session'
 import type { MessageSearchFilter } from '@wegram/mock-session'
 import type {
@@ -17,6 +20,7 @@ import type {
   ChatJoinState,
   ChatMember,
   ChatPinnedMessage,
+  ChatPinnedMessagesPage,
   ChatSummary,
   EventChannel,
   Message,
@@ -215,29 +219,53 @@ export function leavePreviewChat(store: PreviewChatStore, chatId: number): void 
 
 /** The fixture pins nothing until this session pins one (see previewPinMessage). */
 export function previewPinnedMessage(
-  pins: Map<string, ChatPinnedMessage>,
+  pins: Map<string, ChatPinnedMessage[]>,
   chatId: number,
   topicId?: number,
 ): ChatPinnedMessage | null {
-  return pins.get(chatPinKey(chatId, topicId)) ?? null
+  return pinnedMessageStack(pins, chatId, topicId)[0] ?? null
 }
 
-/** 置顶消息 / 取消置顶: `null` removes the chat's pin, like the real channel. */
+/**
+ * 置顶消息 / 取消置顶: Telegram keeps several pins per chat, so a pin stacks on
+ * top and `null` removes the newest one (what the bar's × does), like the real
+ * channel.
+ */
 export function previewPinMessage(
   store: PreviewChatStore,
-  pins: Map<string, ChatPinnedMessage>,
+  pins: Map<string, ChatPinnedMessage[]>,
   chatId: number,
   messageId: number | null,
   topicId?: number,
 ): ChatPinnedMessage | null {
   if (messageId === null) {
-    pins.delete(chatPinKey(chatId, topicId))
-    return null
+    unpinFakeMessage(pins, chatId, topicId, null)
+    return previewPinnedMessage(pins, chatId, topicId)
   }
   const message = (store.messagesByChat[chatId] ?? []).find((item) => item.id === messageId)
   const pinned: ChatPinnedMessage = pinnedMessageFrom(message, messageId)
-  pins.set(chatPinKey(chatId, topicId), pinned)
+  pinFakeMessage(pins, chatId, topicId, pinned)
   return pinned
+}
+
+/** 置顶消息列表: one page of the preview's pins, newest message first. */
+export function previewPinnedMessages(
+  store: PreviewChatStore,
+  pins: Map<string, ChatPinnedMessage[]>,
+  input: { chatId: number; topicId?: number; fromMessageId?: number },
+): ChatPinnedMessagesPage {
+  const page = pinnedMessagePage(pins, input.chatId, input.topicId, input.fromMessageId ?? 0)
+  const byId = new Map(
+    (store.messagesByChat[input.chatId] ?? []).map((message) => [message.id, message]),
+  )
+  return {
+    messages: page.ids.flatMap((id) => {
+      const message = byId.get(id)
+      return message ? [message] : []
+    }),
+    nextFromMessageId: page.nextFromMessageId,
+    total: page.total,
+  }
 }
 
 /** 群二维码: a link that scans; the preview's is not a real group. */
@@ -308,7 +336,7 @@ export function searchPreviewMessages(
 export function handlePreviewPins(
   channel: 'chats:pinned' | 'chats:setPinnedMessage',
   store: PreviewChatStore,
-  pins: Map<string, ChatPinnedMessage>,
+  pins: Map<string, ChatPinnedMessage[]>,
   payload: Record<string, unknown>,
 ): ChatPinnedMessage | null {
   const chatId = Number(payload['chatId'])

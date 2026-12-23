@@ -412,6 +412,7 @@ export class MockAdapter extends AdapterEmitter implements TelegramAdapter {
   readonly setChatTitle = this.chatApi.setTitle
   readonly leaveChat = this.chatApi.leave
   readonly pinnedMessage = this.chatApi.pinnedMessage
+  readonly pinnedMessages = this.chatApi.pinnedMessages
   readonly setPinnedMessage = this.chatApi.setPinnedMessage
   readonly inviteLink = this.chatApi.inviteLink
   readonly addChatMember = this.chatApi.addMember

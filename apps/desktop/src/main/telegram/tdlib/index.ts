@@ -557,6 +557,13 @@ export class TdlibAdapter extends AdapterEmitter implements TelegramAdapter {
     return actions.searchInChat(this.actionDeps, input)
   }
 
+  /** 置顶消息列表 (design doc §9.14); `actions/pins.ts`. */
+  async pinnedMessages(
+    input: InvokeRequest<'chats:pinnedMessages'>,
+  ): Promise<InvokeResponse<'chats:pinnedMessages'>> {
+    return actions.pinnedMessages(this.actionDeps, input)
+  }
+
   async searchMessages(
     input: InvokeRequest<'search:messages'>,
   ): Promise<InvokeResponse<'search:messages'>> {

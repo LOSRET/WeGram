@@ -76,9 +76,13 @@ export {
   chatPinKey,
   fakeJoinState,
   listedChatMembers,
+  pinFakeMessage,
+  pinnedMessagePage,
   pinnedMessageFrom,
+  pinnedMessageStack,
+  unpinFakeMessage,
 } from './chats'
-export type { FakeChatMember, FakeMemberMessage } from './chats'
+export type { FakeChatMember, FakeMemberMessage, FakePinStack } from './chats'
 export { composeProfile, pageCommonChats, reportAnswer, REPORT_OPTIONS } from './profile'
 export type {
   FakeBotProfile,

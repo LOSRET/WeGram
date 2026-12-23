@@ -296,6 +296,14 @@ export interface TelegramAdapter {
     topicId?: number,
   ): Promise<ChatPinnedMessage | null>
   /**
+   * 置顶消息列表 (design doc §9.14): every pinned message of the chat or forum
+   * topic, newest message first. Telegram allows several pins per chat; the
+   * answer's `nextFromMessageId` continues with older pins (0 = exhausted).
+   */
+  pinnedMessages(
+    input: InvokeRequest<'chats:pinnedMessages'>,
+  ): Promise<InvokeResponse<'chats:pinnedMessages'>>
+  /**
    * 即时预览: the Instant View page of a link, as rich-message blocks (design doc
    * §8.9). A page without one, or one TDLib cannot reach, is an `AppError`.
    */

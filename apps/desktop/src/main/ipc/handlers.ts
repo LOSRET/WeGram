@@ -379,6 +379,7 @@ export function createHandlers({
     'chats:setTitle': (payload) => adapter.setChatTitle(payload.chatId, payload.title),
     'chats:leave': (payload) => adapter.leaveChat(payload.chatId),
     'chats:pinned': (payload) => adapter.pinnedMessage(payload.chatId, payload.topicId),
+    'chats:pinnedMessages': (payload) => adapter.pinnedMessages(payload),
     'chats:setPinnedMessage': (payload) =>
       adapter.setPinnedMessage(payload.chatId, payload.messageId, payload.topicId),
     'chats:addMember': (payload) => adapter.addChatMember(payload.chatId, payload.username),
