@@ -42,7 +42,12 @@ export interface SystemProxyReading {
   raw: string
 }
 
-function runRegQuery(): Promise<string | null> {
+/**
+ * Raw `reg query` output for the Internet Settings key; `null` when `reg` did
+ * not answer. Exported so the change watcher and the reader fallback share one
+ * definition of which key holds the OS proxy.
+ */
+export function readInternetSettingsRaw(): Promise<string | null> {
   return new Promise((resolve) => {
     execFile(
       'reg',
@@ -89,7 +94,7 @@ export async function readSystemProxy(logger: Logger): Promise<SystemProxyReadin
     return { config, via: config ? 'chromium' : 'none', raw: answer }
   }
 
-  const text = await runRegQuery()
+  const text = await readInternetSettingsRaw()
   if (text === null) return { config: null, via: 'none', raw: '' }
   const settings = parseInternetSettingsQuery(text)
   if (!settings.enabled) return { config: null, via: 'none', raw: settings.autoConfigUrl ?? '' }

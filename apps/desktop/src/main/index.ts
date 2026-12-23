@@ -29,7 +29,8 @@ import { NotificationCenter } from './notifications'
 import { storedProxyToConfig, toProxyView } from './proxy'
 import { ProxyController } from './proxy-controller'
 import { describeProxy, parseProxyUrl } from './proxy-url'
-import { reachableOverTcp, readSystemProxy } from './system-proxy'
+import { reachableOverTcp, readInternetSettingsRaw, readSystemProxy } from './system-proxy'
+import { watchSystemProxy } from './system-proxy-watch'
 import { SettingsStore } from './store/settings'
 import { cacheLimitBytes } from './storage-usage'
 import {
@@ -103,6 +104,8 @@ let accounts: AccountManager | null = null
 let lastConnection: ConnectionState = 'connecting'
 /** Owns the proxy in force (§6.4): the mode, the OS proxy and the reachability retry. */
 let proxyController: ProxyController | null = null
+/** Stops the Windows proxy-settings watcher; `null` before it starts or after quit. */
+let stopProxyWatch: (() => void) | null = null
 let bus: EventBus | null = null
 let uiDb: UiDatabase | null = null
 let notifications: NotificationCenter | null = null
@@ -344,6 +347,22 @@ async function bootstrap(): Promise<void> {
   powerMonitor.on('resume', () => {
     void controller.refresh()
   })
+  // Windows has no system-proxy change event we can subscribe to; a cheap
+  // registry fingerprint poll lets a changed OS proxy be re-read, re-probed and
+  // applied right away instead of waiting for the next 30 s tick. It only reads
+  // while 跟随系统代理 is the effective choice (no env override).
+  if (process.platform === 'win32') {
+    stopProxyWatch = watchSystemProxy({
+      read: readInternetSettingsRaw,
+      enabled: () => store.get().proxyMode === 'system' && envProxy === null,
+      onChange: () => {
+        void controller.refresh().catch((error: unknown) => {
+          logger.warn('proxy refresh after a system proxy change failed:', error)
+        })
+      },
+      logger,
+    })
+  }
 
   bus = new EventBus({
     send: (channel, envelope) => {
@@ -933,6 +952,8 @@ app.on('before-quit', () => {
   lock?.dispose()
   lock = null
   destroyTray()
+  stopProxyWatch?.()
+  stopProxyWatch = null
   proxyController?.stop()
   proxyController = null
   void accounts?.stopAll()
