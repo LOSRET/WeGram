@@ -156,6 +156,56 @@
   margin-top: 0;
 }
 
+/* 贴纸包's collapsible header: the same measured heading as SettingsGroup, but
+   the whole row toggles the list. The count and chevron sit on the right. */
+.wx-set-group__fold {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  margin: 20px 0 0;
+  padding: 0 0 12px;
+  border: none;
+  border-bottom: 1px solid var(--wx-set-divider);
+  background: transparent;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--wx-text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.wx-set-group__fold:hover {
+  color: var(--wx-brand);
+}
+
+/* Keep the chevron on the right edge even before the count has been read;
+   otherwise it sits right after the title and jumps across on first expand. */
+.wx-set-group__fold > :first-child {
+  margin-right: auto;
+}
+
+.wx-set-group__fold-meta {
+  font-size: 12px;
+  color: var(--wx-text-secondary);
+}
+
+.wx-set-group__fold-icon {
+  flex: none;
+  color: var(--wx-icon);
+  transition: transform 0.18s ease;
+}
+
+.wx-set-group__fold-icon--up {
+  transform: rotate(180deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wx-set-group__fold-icon {
+    transition: none;
+  }
+}
+
 .wx-set-row {
   display: flex;
   align-items: center;
@@ -630,4 +680,3 @@
   border-color: var(--wx-brand);
   color: var(--wx-brand);
 }
-

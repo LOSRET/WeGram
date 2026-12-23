@@ -1,6 +1,6 @@
 ---
 title: Stickers, emoji and expression picker (表情 / 贴纸 / TGS / 自定义表情)
-aliases: 表情, 表情面板, 表情包, 贴纸, 贴纸包, 贴纸管理, 最近使用, 搜索表情, 自定义表情, 动态表情, 大表情, emoji, emojis, sticker, stickers, sticker set, sticker sets, TGS, WebM, WebP, ThorVG, lottie, ExpressionPicker, StickerRenderer, StickerGrid, StickerCanvasLayer, StickerSetBox, CustomEmoji, stickers:sets, stickers:set, stickers:installed, stickers:changeSet, stickers:customEmoji, messages:sendSticker, ui:getRecentEmoji, ui:saveRecentEmoji
+aliases: 表情, 表情面板, 表情包, 贴纸, 贴纸包, 贴纸管理, 最近使用, 搜索表情, 自定义表情, 动态表情, 大表情, 折叠表情面板, 收起表情面板, 展开表情面板, 表情面板折叠, picker.folded, emoji, emojis, sticker, stickers, sticker set, sticker sets, TGS, WebM, WebP, ThorVG, lottie, ExpressionPicker, StickerRenderer, StickerGrid, StickerCanvasLayer, StickerSetBox, CustomEmoji, stickers:sets, stickers:set, stickers:installed, stickers:changeSet, stickers:customEmoji, messages:sendSticker, ui:getRecentEmoji, ui:saveRecentEmoji, ui:getPickerFolded, ui:setPickerFolded
 recipes: add-ipc-command, add-protocol-field, add-persisted-setting, add-ui-feature
 ---
 
@@ -14,12 +14,19 @@ recipes: add-ipc-command, add-protocol-field, add-persisted-setting, add-ui-feat
   `channels.ts`/`events.ts` own `stickers:*`, `messages:sendSticker`, recent-emoji and `evt:stickerSets`.
 - **Picker and send path.** `apps/desktop/src/renderer/src/components/composer/ComposerCard.tsx` mounts
   `components/ExpressionPicker.tsx` for both chat and comment input. `ExpressionPicker.tsx` owns tabs, search and `最近使用` via
-  `picker/useRecentEmoji.ts`, `useStickerSets.ts`, `useActiveStickerSet.ts`; `EmojiBody.tsx`, `EmojiGrid.tsx`, `SearchBody.tsx`,
-  `StickerBody.tsx` and `PickerTabs.tsx` draw it. Emoji insert into the draft; a sticker calls `onSendSticker`, which
+  `picker/useRecentEmoji.ts`, `useStickerSets.ts`, `useActiveStickerSet.ts`, and its folded state via
+  `picker/usePickerFolded.ts` (read by `ComposerCard` so the choice is loaded before the panel opens);
+  `EmojiBody.tsx`, `EmojiGrid.tsx`, `SearchBody.tsx`, `StickerBody.tsx` and `PickerTabs.tsx` draw it. Emoji insert into the draft; a sticker calls `onSendSticker`, which
   `components/Composer.tsx` `sendSticker` sends through `messages:sendSticker`.
+  The top-centre grabber folds the card to its 65 px handle + tab strip (`wx-picker--folded`; body unrendered, so the
+  ThorVG canvas and WebM cells are unmounted); picking any tab while folded unfolds it. `picker.folded` lives in `ui.db`
+  through `ui:getPickerFolded` / `ui:setPickerFolded` (default false; missing/corrupt is unfolded). The browser preview mirrors
+  both channels in `lib/preview/ui.ts`.
 - **Sets and management.** `stickers:sets` supplies tab summaries; a set tab asks `stickers:set` and caches it for that panel lifetime.
   Clicking a sticker message opens `components/StickerSetBox.tsx`, which fetches by `MessageMedia.stickerSetId` and writes
-  `stickers:changeSet`. Settings → 数据与存储 → 贴纸包 is `components/settings/StickerManager.tsx` (`stickers:installed`, remove).
+  `stickers:changeSet`. Settings → 数据与存储 → 贴纸包 is `components/settings/StickerManager.tsx` (`stickers:installed`, remove);
+  its group starts folded (`wx-set-group__fold`, count + chevron) and only calls `stickers:installed` after it is expanded,
+  so a large installed list cannot push 清理缓存 out of reach or cost an IPC round trip just to open 数据与存储.
 - **Rendering path.** `components/message-list/MessageRow.tsx` routes sticker/emoji messages to `components/StickerRenderer.tsx`
   (WebP/TGS/WebM; lottie-web for TGS) or `components/StickerGrid.tsx` + `StickerCanvasLayer.tsx` (one shared ThorVG canvas).
   `components/CustomEmoji.tsx` draws inline custom emoji; `message-list/PremiumStickerEffect.tsx` overlays a Premium sticker's second TGS.
@@ -98,6 +105,9 @@ recipes: add-ipc-command, add-protocol-field, add-persisted-setting, add-ui-feat
   `kind: 'emoji'` (`messageAnimatedEmoji`) is a 112 px `StickerRenderer` with `playback="once"` and lazy click sound (`lib/emojiSound.ts`).
   There is no favorites/custom-set picker tab or recent-stickers store. Recents: max 10, deduped newest-first (`lib/emoji.ts`
   `mergeRecentEmoji`), stored under `emoji.recent`; keep `apps/desktop/scripts/limits-contract.test.ts` green.
+  The fold preference is local UI state only (`picker.folded`), never account/Telegram state, and defaults to unfolded so
+  absent rows keep the measured 464×464 behaviour. Folding is a React conditional render with a CSS height transition; do
+  not gate body visibility on transition timing or rAF, and keep reduced-motion support in `stickers.css`.
 
 ## 验证
 
@@ -108,6 +118,8 @@ pnpm vitest run apps/desktop/src/main/telegram/tdlib/stickers.test.ts apps/deskt
 - `pwsh apps/desktop/scripts/launch-detached.ps1 -Mock`: open 表情, check `搜索`/emoji insertion/`最近使用` across restart, open an installed
   pack tab, trigger WebP/TGS/WebM cells, send a sticker, exercise `StickerSetBox` add/remove/archive and 贴纸管理 removal; page a large
   TGS pack while the composer stays open to see the shared canvas.
+- Fold check: click the top-centre grabber, confirm the card shrinks to the 65 px strip (tabs usable, clicking a tab unfolds),
+  close/reopen and restart Electron to confirm `picker.folded` persists; delete the row or write junk to confirm it opens unfolded.
 - Use real Electron mock for `wx-media://` TGS fetches, WebM playback and ThorVG fallback; `pnpm web` serves fixture `data:` URLs and
   cannot prove the protocol path. `pnpm verify` is the final gate.
 

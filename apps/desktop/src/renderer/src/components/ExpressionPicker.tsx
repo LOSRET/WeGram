@@ -13,6 +13,7 @@ import { useActiveStickerSet } from './picker/useActiveStickerSet'
 import { usePickerDismiss } from './picker/usePickerDismiss'
 import { useRecentEmoji } from './picker/useRecentEmoji'
 import { useStickerSets } from './picker/useStickerSets'
+import { ChevronDownIcon } from './WechatIcons'
 
 /**
  * The composer's expression picker (design doc §9.3), rebuilt against the client's
@@ -32,7 +33,13 @@ import { useStickerSets } from './picker/useStickerSets'
  * This file owns the tab state and the composition; each concern has its own
  * module under `picker/`.
  */
-export function ExpressionPicker({ onPickEmoji, onSendSticker, onClose }: ExpressionPickerProps) {
+export function ExpressionPicker({
+  onPickEmoji,
+  onSendSticker,
+  onClose,
+  folded,
+  onFoldedChange,
+}: ExpressionPickerProps) {
   const { sets } = useStickerSets()
   const [tab, setTab] = useState<PickerTab>({ kind: 'emoji' })
   const [page, setPage] = useState(0)
@@ -72,6 +79,13 @@ export function ExpressionPicker({ onPickEmoji, onSendSticker, onClose }: Expres
     setQuery('')
   }
 
+  // A folded panel is only its tab strip: picking any tab (even the active one)
+  // unfolds the body to show what was chosen.
+  const selectTab = (next: PickerTab): void => {
+    setTab(next)
+    if (folded) onFoldedChange(false)
+  }
+
   const needle = normalizeQuery(query)
   const hits = useMemo(() => {
     if (!needle) return { emoji: [], sets: [] }
@@ -82,36 +96,57 @@ export function ExpressionPicker({ onPickEmoji, onSendSticker, onClose }: Expres
   }, [needle, sets])
 
   return (
-    <div className="wx-picker" role="dialog" aria-label="表情与贴纸" ref={panelRef}>
-      <div className="wx-picker__body" ref={bodyRef}>
-        {tab.kind === 'emoji' ? (
-          <EmojiBody recent={recent} onPick={pickEmoji} />
-        ) : tab.kind === 'search' ? (
-          <SearchBody
-            query={query}
-            onQueryChange={setQuery}
-            hits={hits}
-            onPick={pickEmoji}
-            onOpenSet={openSet}
-          />
-        ) : (
-          <StickerBody
-            title={activeSetTitle}
-            loading={setLoading}
-            error={setError}
-            set={activeSet}
-            onSend={onSendSticker}
-            onMention={(target) => {
-              // The panel floats over the conversation, so it closes before the
-              // mention's chat takes over the pane.
-              onClose()
-              openMention(target)
-            }}
-          />
-        )}
-      </div>
+    <div
+      className={`wx-picker${folded ? ' wx-picker--folded' : ''}`}
+      role="dialog"
+      aria-label="表情与贴纸"
+      ref={panelRef}
+    >
+      <button
+        type="button"
+        className="wx-picker__fold"
+        onClick={() => onFoldedChange(!folded)}
+        title={folded ? '展开表情面板' : '折叠表情面板'}
+        aria-label={folded ? '展开表情面板' : '折叠表情面板'}
+        aria-expanded={!folded}
+      >
+        <ChevronDownIcon
+          size={10}
+          className={`wx-picker__fold-icon${folded ? ' wx-picker__fold-icon--up' : ''}`}
+        />
+      </button>
 
-      <PickerTabs tab={tab} items={stripItems} page={page} onPage={setPage} onSelect={setTab} />
+      {folded ? null : (
+        <div className="wx-picker__body" ref={bodyRef}>
+          {tab.kind === 'emoji' ? (
+            <EmojiBody recent={recent} onPick={pickEmoji} />
+          ) : tab.kind === 'search' ? (
+            <SearchBody
+              query={query}
+              onQueryChange={setQuery}
+              hits={hits}
+              onPick={pickEmoji}
+              onOpenSet={openSet}
+            />
+          ) : (
+            <StickerBody
+              title={activeSetTitle}
+              loading={setLoading}
+              error={setError}
+              set={activeSet}
+              onSend={onSendSticker}
+              onMention={(target) => {
+                // The panel floats over the conversation, so it closes before the
+                // mention's chat takes over the pane.
+                onClose()
+                openMention(target)
+              }}
+            />
+          )}
+        </div>
+      )}
+
+      <PickerTabs tab={tab} items={stripItems} page={page} onPage={setPage} onSelect={selectTab} />
     </div>
   )
 }

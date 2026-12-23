@@ -225,6 +225,12 @@ export const invokeChannels = [
    */
   'ui:getComposerHeight',
   'ui:setComposerHeight',
+  /**
+   * 表情面板折叠态 (HANDOFF §5.5): one local preference for the whole app.
+   * Absent means unfolded, so an install that never folded the panel keeps it open.
+   */
+  'ui:getPickerFolded',
+  'ui:setPickerFolded',
   'settings:get',
   'settings:set',
   /** Opens (or focuses) the standalone settings window (design doc §9.11). */
@@ -660,6 +666,11 @@ export const invokeSchemas = {
   },
   'ui:setComposerHeight': {
     request: z.object({ height: z.number().int().positive().max(2000) }),
+    response: noPayload,
+  },
+  'ui:getPickerFolded': { request: noPayload, response: z.boolean() },
+  'ui:setPickerFolded': {
+    request: z.object({ folded: z.boolean() }),
     response: noPayload,
   },
   'settings:get': { request: noPayload, response: appSettingsSchema },

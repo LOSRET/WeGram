@@ -92,6 +92,51 @@
     0 8px 28px rgba(0, 0, 0, 0.16),
     0 1px 4px rgba(0, 0, 0, 0.08);
   overflow: hidden;
+  transition: height 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+/* 折叠表情面板: 20 px handle + the 45 px tab strip. The body is not rendered;
+   the tabs stay pinned to the bottom while the top edge folds down. */
+.wx-picker--folded {
+  height: 65px;
+  justify-content: flex-end;
+}
+
+/* The grabber sits inside the body's 20 px top padding, so the unfolded card
+   keeps its measured 464 px height and the grid does not move. */
+.wx-picker__fold {
+  position: absolute;
+  top: 2px;
+  left: 50%;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 16px;
+  padding: 0;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--wx-text-tertiary);
+  cursor: pointer;
+  transform: translateX(-50%);
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.wx-picker__fold:hover {
+  background: var(--wx-row-hover);
+  color: var(--wx-text);
+}
+
+.wx-picker__fold-icon {
+  transition: transform 0.18s ease;
+}
+
+.wx-picker__fold-icon--up {
+  transform: rotate(180deg);
 }
 
 /* The grid uses 1fr columns: a native bar appearing must not push the fixed
@@ -105,6 +150,30 @@
      content, squeezing the 10 fixed columns and shifting the grid. Wheel and
      keyboard scrolling are unaffected. */
   scrollbar-width: none;
+  animation: wx-picker-body-in 180ms ease-out;
+}
+
+@keyframes wx-picker-body-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wx-picker,
+  .wx-picker__fold,
+  .wx-picker__fold-icon {
+    transition: none;
+  }
+
+  .wx-picker__body {
+    animation: none;
+  }
 }
 
 .wx-picker__body::-webkit-scrollbar {

@@ -13,6 +13,7 @@ import type {
   MessageTextSize,
   SendKey,
   ShortcutsState,
+  StorageState,
 } from '@wegram/protocol'
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, nativeImage, shell } from 'electron'
 
@@ -84,6 +85,7 @@ import {
 } from '../store/prefs'
 import { resolveTheme, storedTheme, themePreference } from '../windows'
 import type { IpcHandlerMap } from './router'
+import { createStorageStateCache } from './storage-cache'
 
 export interface HandlerDeps {
   adapter: TelegramAdapter
@@ -195,6 +197,17 @@ export function createHandlers({
   const uiAccount = FIRST_ACCOUNT_ID
   /** 自动下载 + 保存位置, read from `ui.db` on every call (no cache to go stale). */
   const downloadsState = () => ({ auto: getAutoDownload(uiDb), savePath: getDownloadPath(uiDb) })
+  /**
+   * 数据与存储: exact statistics walk every cached file, so a fresh answer is kept
+   * for a short while. The cache lives with this handler table and is therefore
+   * replaced when the active account changes; writes replace it with their own
+   * exact read.
+   */
+  const storageCache = createStorageStateCache(30_000)
+  const loadStorageState = async (): Promise<StorageState> => {
+    const usage = await adapter.storageUsage()
+    return { usage, limit: getCacheLimit(uiDb) }
+  }
   /** The account a window's `auth:*` calls answer for (see HandlerDeps). */
   const accountIdFor = (senderId: number): number =>
     accountForSender?.(senderId) ?? accounts.activeIdValue()
@@ -690,6 +703,10 @@ export function createHandlers({
     'ui:setComposerHeight': (payload) => {
       uiDb.setComposerHeight(payload.height)
     },
+    'ui:getPickerFolded': () => uiDb.getPickerFolded(),
+    'ui:setPickerFolded': (payload) => {
+      uiDb.setPickerFolded(payload.folded)
+    },
 
     'settings:get': () => ({
       theme: storedTheme(uiDb),
@@ -849,28 +866,31 @@ export function createHandlers({
      * patched from an aggregate "freed" number, and the read after the deletion is
      * what the panel must paint.
      */
-    'storage:get': async () => ({
-      usage: await adapter.storageUsage(),
-      limit: getCacheLimit(uiDb),
-    }),
+    'storage:get': () => storageCache.read(loadStorageState),
     'storage:setLimit': async ({ limit }) => {
+      storageCache.invalidate()
       const maxBytes = cacheLimitBytes(limit)
       const freed = maxBytes === null ? null : await adapter.trimStorage(maxBytes)
       // Stored only after the trim succeeded: a rejected write must not leave the
       // panel showing one ceiling and the disk enforcing another.
       setCacheLimit(uiDb, limit)
       if (freed && (freed.bytes > 0 || freed.count > 0)) onMediaCleared?.()
-      return { usage: await adapter.storageUsage(), limit }
+      const next: StorageState = { usage: await adapter.storageUsage(), limit }
+      storageCache.seed(next)
+      return next
     },
     'storage:clear': async ({ kinds }) => {
+      storageCache.invalidate()
       const freed = await adapter.clearStorage(kinds)
       if (freed.bytes > 0 || freed.count > 0) onMediaCleared?.()
+      const state: StorageState = {
+        usage: await adapter.storageUsage(),
+        limit: getCacheLimit(uiDb),
+      }
+      storageCache.seed(state)
       return {
         freedBytes: freed.bytes,
-        state: {
-          usage: await adapter.storageUsage(),
-          limit: getCacheLimit(uiDb),
-        },
+        state,
       }
     },
 

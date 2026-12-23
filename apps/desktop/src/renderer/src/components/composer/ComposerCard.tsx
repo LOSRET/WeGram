@@ -14,6 +14,7 @@ import type { useComposerInput } from '../../lib/useComposerInput'
 import { anchorOf, type PopupAnchor } from '../../lib/popupPlacement'
 import { AnchoredPopup } from '../ContextMenu'
 import { ExpressionPicker } from '../ExpressionPicker'
+import { usePickerFolded } from '../picker/usePickerFolded'
 import {
   ChevronDownIcon,
   CubeTabIcon,
@@ -114,6 +115,7 @@ export function ComposerCard({
   resizeHandle,
 }: ComposerCardProps) {
   const [pickerOpen, setPickerOpen] = useState(false)
+  const { folded: pickerFolded, setFolded: setPickerFolded } = usePickerFolded()
   const voice = useVoiceRecording({
     onSend: (clip) => {
       void onSendVoice?.(clip)
@@ -341,6 +343,8 @@ export function ComposerCard({
           onPickEmoji={insertEmoji}
           onSendSticker={onSendSticker}
           onClose={closePicker}
+          folded={pickerFolded}
+          onFoldedChange={setPickerFolded}
         />
       ) : null}
     </>

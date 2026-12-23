@@ -45,6 +45,9 @@ const VIEWER_VOLUME_KEY = 'viewer_volume'
 /** `app_settings` key of the input card's drag-resized height (design doc §9.2). */
 const COMPOSER_HEIGHT_KEY = 'composerHeight'
 
+/** `app_settings` key of the expression picker's folded state (HANDOFF §5.5). */
+const PICKER_FOLDED_KEY = 'picker.folded'
+
 /** SQLite's primary result code; extended codes (`8 + n * 256`) keep the low byte. */
 const SQLITE_READONLY = 8
 
@@ -565,6 +568,19 @@ export class UiDatabase {
   setComposerHeight(height: number): void {
     if (!Number.isFinite(height) || height <= 0) return
     this.setSetting(COMPOSER_HEIGHT_KEY, String(Math.round(height)))
+  }
+
+  /**
+   * 表情面板折叠态: whether the picker drops to its tab strip. It is a local
+   * preference, and an absent or corrupt row is unfolded — the behaviour every
+   * install had before the panel could fold.
+   */
+  getPickerFolded(): boolean {
+    return this.getSetting(PICKER_FOLDED_KEY) === 'folded'
+  }
+
+  setPickerFolded(folded: boolean): void {
+    this.setSetting(PICKER_FOLDED_KEY, folded ? 'folded' : 'open')
   }
 
   /**

@@ -9,6 +9,10 @@ export interface ExpressionPickerProps {
    */
   onSendSticker: (sticker: Sticker) => void
   onClose: () => void
+  /** Folded to the compact tab strip instead of the full 464 px card. */
+  folded: boolean
+  /** Folding is a persisted local preference owned by the composer. */
+  onFoldedChange: (folded: boolean) => void
 }
 
 export type PickerTab = { kind: 'emoji' } | { kind: 'search' } | { kind: 'set'; id: string }

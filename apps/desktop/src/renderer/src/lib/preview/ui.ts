@@ -21,6 +21,8 @@ interface PreviewUiStore {
   viewerVolume: number | null
   /** 输入卡片高度; `null` is "never dragged", which keeps the 84 px default. */
   composerHeight: number | null
+  /** 表情面板折叠态; false is the measured unfolded 464 px card. */
+  pickerFolded: boolean
 }
 
 export const previewUiStore: PreviewUiStore = {
@@ -30,6 +32,7 @@ export const previewUiStore: PreviewUiStore = {
   recentEmoji: [],
   viewerVolume: null,
   composerHeight: null,
+  pickerFolded: false,
 }
 
 type PreviewUiPayload = Record<string, unknown>
@@ -80,6 +83,12 @@ export function handlePreviewUi(channel: InvokeChannel, payload: PreviewUiPayloa
     case 'ui:setComposerHeight': {
       const value = Number(payload['height'])
       store.composerHeight = Number.isFinite(value) && value > 0 ? Math.round(value) : null
+      return undefined
+    }
+    case 'ui:getPickerFolded':
+      return store.pickerFolded
+    case 'ui:setPickerFolded': {
+      store.pickerFolded = payload['folded'] === true
       return undefined
     }
     case 'ui:getRecentEmoji':

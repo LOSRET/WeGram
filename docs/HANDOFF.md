@@ -543,6 +543,13 @@ between two; the last page clamps and only shows the left arrow — maths in
 `lib/pickerTabs.ts`). No scrollbar in the card; grid columns are `1fr` so a bar could never
 clip the tenth column.
 
+**Fold (2026-12-24):** a centred grabber on the card's top edge folds the panel to **65 px**
+(20 px handle + the 45 px tab strip; the body unmounts, so hidden TGS/WebM cells stop costing
+anything). Clicking the handle again — or any tab while folded — unfolds it. The state is a
+local preference in `ui.db` (`picker.folded` via `ui:getPickerFolded` / `ui:setPickerFolded`),
+default unfolded; a missing, corrupt or unreadable row is unfolded too. The 180 ms height and
+body transition is turned off under `prefers-reduced-motion`.
+
 - **Every tab shows a picture**: `getInstalledStickerSets` leaves `thumbnail` null for most
   sets but always ships `covers`, so the adapter resolves thumbnail → first sticker →
   `covers[0]` like tdesktop's `lookupThumbnailDocument`; the tab paints that sticker's

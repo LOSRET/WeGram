@@ -871,6 +871,8 @@ async function handle(channel: InvokeChannel, payload: unknown): Promise<unknown
     case 'ui:setViewerVolume':
     case 'ui:getComposerHeight':
     case 'ui:setComposerHeight':
+    case 'ui:getPickerFolded':
+    case 'ui:setPickerFolded':
       return handlePreviewUi(channel, store)
     case 'settings:get':
       return settings

@@ -1,5 +1,5 @@
 import type { CacheLimit, StorageMediaKind, StorageState } from '@wegram/protocol'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { errorMessage, invoke } from '@renderer/lib/ipc'
 import { cacheShare, formatStorageSize, sumBucketSizes } from '@renderer/lib/storage'
@@ -30,6 +30,20 @@ const KIND_LABELS: Record<StorageMediaKind, string> = {
 /** The cache-size writer the rows, the summary and the button all share. */
 const size = formatStorageSize
 
+function allKinds(state: StorageState): Set<StorageMediaKind> {
+  return new Set(state.usage.buckets.map((bucket) => bucket.kind))
+}
+
+/**
+ * The last 存储空间 answer this renderer painted. The panel unmounts whenever the
+ * reader visits another settings section, and TDLib's exact statistics walk can
+ * take a moment — remounting from `ui.db` (or an empty state) would flash the
+ * loading row every time. Main still owns the truth: every mount re-asks
+ * `storage:get` in the background, which answers from its short-lived cache or
+ * re-reads TDLib and then quietly replaces these numbers.
+ */
+let remembered: StorageState | null = null
+
 /**
  * 数据与存储 (design doc §9.11.3): TDLib's cache, the ceiling 缓存上限 puts on it,
  * and 清理缓存 with the official dialog's per-type ticks.
@@ -41,20 +55,31 @@ const size = formatStorageSize
  * the first read lands.
  */
 export function StoragePanel() {
-  const [state, setState] = useState<StorageState | null>(null)
-  const [selected, setSelected] = useState<ReadonlySet<StorageMediaKind>>(new Set())
+  const [state, setState] = useState<StorageState | null>(remembered)
+  const [selected, setSelected] = useState<ReadonlySet<StorageMediaKind>>(() =>
+    remembered ? allKinds(remembered) : new Set(),
+  )
   const [busy, setBusy] = useState<'limit' | 'clear' | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  /** The reader changed the ticks: a background refresh must not reset them. */
+  const selectedByHand = useRef(false)
 
   useEffect(() => {
     let cancelled = false
     void invoke('storage:get')
       .then((next) => {
         if (cancelled) return
+        remembered = next
         setState(next)
-        // Everything clearable starts ticked, like the client's dialog.
-        setSelected(new Set(next.usage.buckets.map((bucket) => bucket.kind)))
+        setError(null)
+        setSelected((current) => {
+          // Everything clearable starts ticked, like the client's dialog.
+          if (!selectedByHand.current) return allKinds(next)
+          // A hand-picked set survives the refresh, minus kinds that are gone.
+          const available = new Set(next.usage.buckets.map((bucket) => bucket.kind))
+          return new Set([...current].filter((kind) => available.has(kind)))
+        })
       })
       .catch((failure: unknown) => {
         if (!cancelled) setError(errorMessage(failure))
@@ -70,12 +95,12 @@ export function StoragePanel() {
     setError(null)
     try {
       const next = await invoke('storage:setLimit', { limit })
+      remembered = next
       setState(next)
       // A trim may empty a kind: keep the ticks that still have something to clear.
-      setSelected((current) => {
-        const available = new Set(next.usage.buckets.map((bucket) => bucket.kind))
-        return new Set([...current].filter((kind) => available.has(kind)))
-      })
+      setSelected((current) =>
+        new Set([...current].filter((kind) => next.usage.buckets.some((b) => b.kind === kind))),
+      )
     } catch (failure) {
       setError(errorMessage(failure))
     } finally {
@@ -84,6 +109,7 @@ export function StoragePanel() {
   }
 
   const toggle = (kind: StorageMediaKind): void => {
+    selectedByHand.current = true
     setSelected((current) => {
       const next = new Set(current)
       if (next.has(kind)) next.delete(kind)
@@ -103,9 +129,11 @@ export function StoragePanel() {
     setError(null)
     try {
       const result = await invoke('storage:clear', { kinds })
+      remembered = result.state
       setState(result.state)
+      selectedByHand.current = false
       // Whatever is left starts ticked again, so a second click can clear the rest.
-      setSelected(new Set(result.state.usage.buckets.map((bucket) => bucket.kind)))
+      setSelected(allKinds(result.state))
       setNotice(result.freedBytes > 0 ? `已清理 ${size(result.freedBytes)}` : '没有可清理的缓存')
     } catch (failure) {
       setError(errorMessage(failure))

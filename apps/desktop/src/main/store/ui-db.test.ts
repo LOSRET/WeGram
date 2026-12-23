@@ -111,4 +111,27 @@ describe('ui.db', () => {
 
     db.close()
   })
+
+  it('round-trips the expression picker fold preference and defaults to unfolded', () => {
+    const db = new UiDatabase(file)
+    db.open()
+
+    // No row (a fresh install) and junk both mean the measured unfolded card.
+    expect(db.getPickerFolded()).toBe(false)
+    db.setSetting('picker.folded', 'folded-ish')
+    expect(db.getPickerFolded()).toBe(false)
+
+    db.setPickerFolded(true)
+    expect(db.getPickerFolded()).toBe(true)
+    db.setPickerFolded(false)
+    expect(db.getPickerFolded()).toBe(false)
+
+    db.setPickerFolded(true)
+    db.close()
+
+    const reopened = new UiDatabase(file)
+    reopened.open()
+    expect(reopened.getPickerFolded()).toBe(true)
+    reopened.close()
+  })
 })
