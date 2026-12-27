@@ -1,193 +1,163 @@
 # WeGram
 
-*Telegram inside, WeChat outside — a Windows desktop client built on Electron + TDLib.*
+A Windows Telegram desktop client built with TDLib and Electron, styled after measured layout and dimensions from WeChat 4.x.
 
 [中文](README.md) · [English](README.en.md)
 
----
+This project is in early development: features, the IPC contract, and data structures are subject to change, and the installer has not yet been code-signed or test-installed. It is not intended for daily use or primary accounts.
 
-> ⚠️ **This project is at a very early stage.** It is a personal client still under active development: features, the IPC contract, data structures and the UI can change at any time with no compatibility guarantee, and the installer has not been code-signed or test-installed yet. Please don't treat it as something fit for daily use, and don't try it with an account you care about.
+## Overview
 
-## What this is
+Sign-in runs in a standalone frameless window (280×373), defaulting to TDLib QR login with a fallback to phone number, verification code, and two-factor authentication. The first sign-in opens the main shell directly; subsequent launches with a restored session stop at the profile step before opening the main window. When credentials are absent, development builds fall back to the mock adapter.
 
-WeGram is a personal Telegram desktop client: Telegram's official TDLib (`tdl` + `prebuilt-tdlib`) behind an Electron shell, dressed in the WeChat 4.x look. Every token and metric in the UI — rail and list widths, row height, bubble colours, radii, icons — was measured off the real WeChat client on this machine (see `docs/HANDOFF.md` §5); none of it is guessed.
+The main window uses a three-column layout with light and dark themes and a native title-bar overlay (32 px). UI icons are extracted from the local WeChat client (`Weixin.dll`); measured dimensions and color tokens are recorded in `docs/HANDOFF.md`.
 
-You sign in with your own account and see your real chats, groups and channels. It is not a demo shell.
+Implemented:
 
-- **Single account**: phone number + code + 2FA, session persisted by TDLib and reused on restart.
-- **Built-in proxy**: SOCKS5, HTTP and MTProxy. On mainland networks a proxy is mandatory — without one `getChats` hangs.
-- **Message storage belongs to TDLib**. This project does not re-implement a message table; only protocol-independent UI state (drafts, theme, scroll position) lives in `ui.db` (`node:sqlite`).
+- Direct chats, groups, and channels with unread counts, message previews, avatars, and timestamps
+- Anchored history paging (prepending preserves viewport position), send, reply, edit, delete, forward, persisted drafts, read receipts, typing indicators, and day/unread dividers
+- Text entity rendering (bold, italic, monospace, code blocks, links, spoilers)
+- Photo and file transfer with progress, thumbnails, and a standalone media viewer window (zoom, rotate, and save for images; speed, mute, and timeline controls for video)
+- Sticker rendering (WebP, TGS, WebM) and sticker picker backed by `getInstalledStickerSets`
+- Built-in proxy support (SOCKS5, HTTP, MTProxy), with passwords and secrets sealed via Windows DPAPI (`safeStorage`)
+- Telegram Mini Apps in a standalone 560×780 window, accessible from reply keyboards, inline keyboards, bot menus, and `t.me/<bot>/<app>` links
 
-## Status
+Pending:
 
-| Milestone | Scope | State |
-| --- | --- | --- |
-| W1 | Electron shell, `packages/protocol` IPC contract, mock adapter, real TDLib adapter with a manual auth state machine, SOCKS5/HTTP/MTProxy, WeChat-style login screen and three-column shell | ✅ |
-| W2 | Virtualised message list, anchored history paging, send / reply / edit / delete / forward, per-chat drafts, `ui.db` | ✅ |
-| W3 | Photo and document send/receive with progress, the `wx-media://` media protocol, all three sticker formats (WebP / TGS / WebM), sticker picker, TL entity rendering, day and unread dividers, read receipts, typing indicator | ✅ |
-| W3+ | Standalone media viewer window: zoom / rotate / save for photos, playback (speed, mute, timeline) for videos | ✅ |
-| W3+ | Standalone login window: frameless 280×373, QR login via TDLib with a phone fallback, straight into the shell on first sign-in, profile step only for a restored session | ✅ |
-| — | Search (global + in-chat), pinning chats, full settings page, a verified signed installer | ⏳ pending |
+- Global and in-chat search
+- Pinned chats
+- Full settings page
+- Code-signed installer and installation verification
 
-`pnpm verify` is green: 38 test files, 322 cases. `pnpm test` covers pure modules only — no DOM, no Electron.
-
-## Features
-
-**Login** Opens in its own small window, like WeChat: a QR code requested from TDLib (encoded locally, confirmed on the phone), with a 用手机号登录 fallback for phone / code / 2FA. A first sign-in goes straight to the shell; on later launches a still-authorized session stops on the profile step (avatar, name, 进入 WeGram). Without credentials the app silently falls back to the mock adapter (its QR confirms itself after 10 s), so the UI opens anyway.
-
-**Chats** Direct chats, groups and channels with unread counts, last-message preview, avatars and timestamps. The unread count is derived from the server marker, so the chat row, the floating pill and the rail badge can never disagree.
-
-**Messages** Anchored history paging (prepending a page moves the viewport by 0 px), send, reply, edit, delete, forward, per-chat drafts, read receipts, typing indicator, day separators, the unread divider, and TL entities (bold / italic / monospace / pre blocks / links / spoilers).
-
-**Media** Upload and download progress for photos and files, plus thumbnails. Local files reach the renderer only as `wx-media://f/<token>` — it never sees a raw path. Photos and videos open in a standalone viewer window (toolbar, wheel zoom, Esc to close).
-
-**Stickers** Static WebP, TGS (Lottie, gunzipped via `DecompressionStream('gzip')`) and WebM video stickers all render. The picker is backed by `getInstalledStickerSets`.
-
-**Mini Apps** A bot's Telegram Web App opens in its own 560×780 window: bot name, ⋯ and × on the strip, a sandboxed page below it. Reply-keyboard keys, inline-keyboard keys, the bot profile's menu and `t.me/<bot>/<app>` links all lead there. The signed URL stays in main; the page talks back through `TelegramWebviewProxy` (`sendData` / `close` / `openLink`).
-
-**Look** WeChat 4.x skin, light and dark; native title-bar overlay (32 px); floating overlay scrollbars on long panes (Chromium's native bars take a layout gutter, so rows re-flow whenever the bar appears); the chrome icons are vectors extracted from the client's own `Weixin.dll`.
-
-## Architecture
-
-```
-WeGram/
-├─ apps/desktop/                 Electron app
-│  ├─ src/main/                  main process
-│  │  ├─ telegram/adapter.ts     re-export of the packages/adapter-contract interface (decoupled from TDLib JSON)
-│  │  ├─ telegram/tdlib/         the only folder allowed to import tdl / prebuilt-tdlib
-│  │  ├─ windows.ts              shell window factory, title-bar theme, external-link allowlist
-│  │  ├─ ipc/                    channel router, zod input validation, AppError normalisation
-│  │  ├─ media/                  wx-media:// protocol, token registry, image-size probe
-│  │  ├─ store/                  ui.db (drafts/theme/scroll anchor) and settings.json (proxy only)
-│  │  └─ security/               credentials sealed through safeStorage (Windows DPAPI)
-│  ├─ src/preload/               window.tg whitelist bridge (literal channel names only)
-│  └─ src/renderer/              React 19 + Tailwind v4 UI
-├─ packages/protocol/            IPC contract: dto (zod) / channels / errors
-├─ packages/adapter-contract/    TelegramAdapter interface + events (shared by both adapters)
-├─ packages/mock-adapter/        fake adapter (fixtures / assets / traffic) — lets the UI proceed without the protocol layer
-├─ packages/mock-session/        the fake session's pure rules (paging / read / comments / list order)
-├─ packages/mock-fixtures/       the demo account (shared by the Electron fake and the browser preview)
-├─ docs/                         design, handoffs and measurements
-├─ spikes/tdlib/                 TDLib probes and the real session (not committed)
-└─ scripts/                      launcher scripts
-```
-
-Four boundaries, enforced by ESLint rather than by good intentions:
-
-1. Only `src/main/telegram/tdlib/**` may import `tdl` / `prebuilt-tdlib`; `node:sqlite` appears only in `main/store/ui-db.ts`.
-2. The renderer never sees raw TDLib JSON. Any value crossing IPC is declared in `packages/protocol/src/dto.ts` first.
-3. Channel names are literals in `channels.ts` — never concatenated. Every event carries `seq`; a gap in `seq` means the renderer re-syncs.
-4. Passwords and MTProxy secrets cross IPC only as `'***'`; the real secret is sealed by the main process via DPAPI.
-
-## Tech stack
-
-| Layer | Choice |
-| --- | --- |
-| Electron | 38 |
-| UI | React 19, Tailwind v4, Zustand 5, TanStack Query 5, `@tanstack/react-virtual` |
-| Animated stickers | `lottie-web` (renderer only) |
-| Protocol | TDLib via `tdl` 8 + `prebuilt-tdlib` |
-| Local UI state | `node:sqlite` (`ui.db`) |
-| Build | electron-vite 4 / Vite 7 / TypeScript 5.9 |
-| Checks | ESLint 10, Prettier 3, Vitest 5 |
+Out of scope: voice/video calls, secret chats (E2E), multiple accounts, mobile clients, and Moments.
 
 ## Requirements
 
-- Windows 10/11 x64. Only Windows has been exercised; other platforms are untested.
-- Node ≥ 22, pnpm 12 (pinned via `packageManager`).
-- Your own `api_id` / `api_hash` from [my.telegram.org/apps](https://my.telegram.org/apps) (see below).
-- Optional: a working SOCKS5 or MTProxy endpoint.
+- Windows 10/11 x64 (currently validated on Windows only)
+- Node ≥ 22 and pnpm 12 (pinned via `packageManager`)
+- Personal Telegram `api_id` / `api_hash` from [my.telegram.org/apps](https://my.telegram.org/apps)
+- Optional: SOCKS5, HTTP, or MTProxy endpoint
 
-## Quick start
+## Quick Start
+
+Install dependencies and download the Electron binary (Electron 45 no longer downloads it during postinstall):
 
 ```powershell
 pnpm install
-
-# Works without a .env: no credentials means the mock adapter
-cd apps\desktop
-pnpm web                 # browser preview at http://localhost:5174 (?perf=1 → acceptance panel)
+pnpm electron:install
 ```
 
-Against a real account:
+Run the renderer-only preview (no `.env` required; uses mock data):
+
+```powershell
+cd apps\desktop
+pnpm web    # http://localhost:5174 (append ?perf=1 for the performance panel)
+```
+
+To connect a real account, provide personal credentials in `apps\desktop\.env` (gitignored):
 
 ```dotenv
-# apps\desktop\.env (gitignored, never committed)
 TELEGRAM_API_ID=1234567
 TELEGRAM_API_HASH=0123456789abcdef0123456789abcdef
 WEGRAM_PROXY=socks5://127.0.0.1:7890
 ```
 
-> When you build it yourself, `TELEGRAM_API_ID` / `TELEGRAM_API_HASH` must be the credentials you registered at [my.telegram.org/apps](https://my.telegram.org/apps) — a release build inlines them into the main bundle. Reusing an official client's or another project's `api_id` / `api_hash` violates the Telegram API Terms and gets the account banned.
+Do not reuse `api_id` / `api_hash` from official clients or other projects; doing so violates the Telegram API Terms and may result in account suspension. Release builds inline these values into the main-process bundle.
+
+Start the desktop client:
 
 ```powershell
 cd apps\desktop
-pnpm dev                 # Electron dev window
+pnpm dev
 ```
 
-Or use the one-click launcher (reuses the real session in `spikes\tdlib\data`, default proxy `socks5://127.0.0.1:7890`):
+Alternatively, use the root launcher scripts (they reuse the existing session in `spikes\tdlib\data` and write logs to `.cache\app.log`):
 
 ```powershell
-scripts\start-real.cmd          # builds first when out\ is missing
+scripts\start-real.cmd          # builds automatically when out\ is missing
 scripts\start-real.cmd build    # force a rebuild
-scripts\start-test.cmd          # test DCs (WEGRAM_TDLIB_TEST_DC=1, reuses spikes\tdlib\test-data)
+scripts\start-test.cmd          # connect to test DCs (WEGRAM_TDLIB_TEST_DC=1)
 ```
 
-Logs land in `.cache\app.log`.
+Environment note: on the current development machine, Chromium's sandbox fails to initialize (Windows Insider + Kaspersky), and Electron must be launched outside the agent shell's job object. The scripts therefore invoke `apps\desktop\scripts\launch-detached.ps1 -NoSandbox`. `-NoSandbox` is strictly a local debugging workaround and must not be included in release builds.
 
-> **Local workaround**: Chromium's sandbox cannot start on this machine (Windows Insider build + Kaspersky), and Electron must be launched outside the agent shell's job object, so `scripts\start-real.cmd` goes through `launch-detached.ps1 -NoSandbox`. That is a local compromise — never ship it.
+## Environment Variables
 
-## Environment variables
-
-| Variable | Purpose |
+| Variable | Description |
 | --- | --- |
-| `TELEGRAM_API_ID` / `TELEGRAM_API_HASH` | Real TDLib credentials; absent means the mock adapter |
-| `WEGRAM_ADAPTER=mock` | Forces the mock even with credentials — use it for UI work that must not touch the real account |
-| `WEGRAM_TDLIB_DIR` | Session directory override; shared by the app and `tdlib:smoke` |
-| `WEGRAM_PROXY` | Development override: when set it wins over 跟随系统代理. Forms: `socks5://host:port`, `socks5://user:pass@host:port`, `http://host:port`, `mtproto://host:port?secret=…`. Unset by default — the client reads the Windows proxy settings (PAC included) and connects directly when there are none |
+| `TELEGRAM_API_ID` / `TELEGRAM_API_HASH` | Real TDLib credentials; when absent, development builds fall back to the mock adapter and packaged builds refuse to start |
+| `WEGRAM_ADAPTER=mock` | Forces the mock adapter even when credentials are set |
+| `WEGRAM_TDLIB_DIR` | Overrides the session directory (shared by the app and `tdlib:smoke`) |
+| `WEGRAM_PROXY` | Overrides the system proxy; supports `socks5://`, `http://`, and `mtproto://host:port?secret=...` |
 
 ## Commands
 
-| Command | What it does |
+| Command | Description |
 | --- | --- |
-| `pnpm install` | Install dependencies (`allowBuilds` lives in `pnpm-workspace.yaml`) |
-| `pnpm verify` | **The one gate**: lint → typecheck → test → build |
-| `pnpm lint` | ESLint including the architecture rules, zero warnings allowed |
-| `pnpm typecheck` | protocol + main/preload + renderer |
-| `pnpm test` / `pnpm test:watch` | Vitest over pure modules |
-| `pnpm build` | electron-vite build → `apps/desktop/out` |
-| `pnpm format` | Prettier write (`format:check` to verify only) |
-| `pnpm dev` | Root alias for `cd apps\desktop; pnpm dev` |
+| `pnpm verify` | Full verification gate: `check:version → map:check → lint → typecheck → test → build` |
+| `pnpm lint` | ESLint check including architecture rules (0 warnings) |
+| `pnpm typecheck` | TypeScript checks for protocol, main/preload, and renderer |
+| `pnpm test` / `pnpm test:watch` | Vitest suite for pure modules |
+| `pnpm build` | Build output to `apps/desktop/out` |
+| `pnpm format` / `pnpm format:check` | Prettier formatting and verification |
+| `pnpm dev` | Alias for `cd apps\desktop; pnpm dev` |
 | `cd apps\desktop; pnpm web` | Renderer-only browser preview |
-| `cd apps\desktop; pnpm tdlib:smoke` | Headless real-TDLib check (getMe / getChats / history paging, read-only) |
-| `cd apps\desktop; pnpm ui:db-check` | Headless `ui.db` check |
-| `pwsh apps\desktop\scripts\launch-detached.ps1 -NoSandbox -Mock` | The only way Electron starts on this machine (outside the job object) |
+| `cd apps\desktop; pnpm tdlib:smoke` | Read-only TDLib check (`getMe` / `getChats` / history paging) |
+| `cd apps\desktop; pnpm ui:db-check` | `ui.db` self-check |
+| `pwsh apps\desktop\scripts\launch-detached.ps1 -NoSandbox -Mock` | Launch Electron detached from the job object (mock mode) |
 
-## Measured results
+## Repository Layout
 
-- 5000 messages at 60 fps; prepending a page moves the anchored row by **0.0 px** (measured in Electron over CDP; reproducible with the `?perf=1` panel).
-- `tdlib:smoke` passes against the real session: `getMe`, chat list, history paging.
-- Three defects that only reproduce on a real account — groups opening empty, a lying `hasMore`, and the visibility gate freezing while the window was occluded — are fixed; see `docs/HANDOFF.md`.
+```text
+WeGram/
+├─ apps/desktop/
+│  ├─ src/main/                  Electron main process
+│  │  ├─ telegram/adapter.ts     re-exports the adapter-contract interface
+│  │  ├─ telegram/tdlib/         only directory permitted to import tdl / prebuilt-tdlib
+│  │  ├─ windows.ts              window factory, title-bar theme, external-link allowlist
+│  │  ├─ ipc/                    IPC routing, zod validation, AppError normalization
+│  │  ├─ media/                  wx-media:// protocol and token registry
+│  │  ├─ store/                  ui.db (drafts/theme/scroll anchors) and settings.json (pre-window config)
+│  │  └─ security/               credentials sealed via safeStorage
+│  ├─ src/preload/               window.tg allowlisted bridge
+│  └─ src/renderer/              React 19 + Tailwind v4 UI
+├─ packages/protocol/            IPC contract (zod DTOs, literal channel tables, AppError)
+├─ packages/adapter-contract/    TelegramAdapter interface and event definitions
+├─ packages/mock-adapter/        development mock adapter
+├─ packages/mock-session/        pure mock session rules (shared with browser preview)
+├─ packages/mock-fixtures/       demo account fixtures
+├─ docs/                         design docs, handoff notes, and agent routing
+├─ spikes/tdlib/                 TDLib probes and local session (not committed)
+└─ scripts/                      launcher and verification scripts
+```
+
+Architecture boundaries enforced by ESLint and contract checks:
+
+- Only `src/main/telegram/tdlib/**` may import `tdl` / `prebuilt-tdlib`; `node:sqlite` is restricted to `main/store/ui-db.ts`.
+- Raw TDLib JSON does not reach the renderer; IPC payloads are defined in `packages/protocol` first.
+- IPC channel names must be literals; every event carries `seq`, and gaps trigger renderer resynchronization.
+- Local media is served via `wx-media://f/<token>`; filesystem paths are never exposed to the renderer.
+- Passwords and MTProxy secrets cross IPC only as `'***'` and are sealed in the main process via DPAPI.
+
+## Tech Stack
+
+| Layer | Choice |
+| --- | --- |
+| Shell | Electron 45 |
+| UI | React 19, Tailwind v4, Zustand 5, TanStack Query 5, `@tanstack/react-virtual` |
+| Animated stickers | `lottie-web` |
+| Protocol | TDLib (`tdl` 8 + `prebuilt-tdlib`) |
+| Local state | `node:sqlite` (`ui.db`; message storage is handled by TDLib) |
+| Build | electron-vite 6 / Vite 8 / TypeScript 5.9 |
+| Checks | ESLint 10, Prettier 3, Vitest 5 |
 
 ## Documentation
 
-| File | Contents |
-| --- | --- |
-| `docs/技术方案.md` | Authoritative design (Chinese): choices, architecture, per-module decisions |
-| `docs/HANDOFF.md` | The one handoff: current state, hard rules, environment and commands, architecture map, the measured WeChat 4.x tokens/metrics and icon provenance, measured pitfalls, the private-chat gap/API map, the code-split conventions, next steps |
-| `spikes/tdlib/RESULTS.md` | Measured TDLib behaviour on Windows (packaging constraints) |
-| `CLAUDE.md` / `AGENTS.md` | Coding standards and architecture red lines |
+- `docs/技术方案.md`: architecture, design decisions, and module specifications (Chinese)
+- `docs/HANDOFF.md`: current state, environment and commands, measured WeChat 4.x tokens/dimensions, known issues, and next steps
+- `spikes/tdlib/RESULTS.md`: measured TDLib behavior and packaging constraints on Windows
+- `CLAUDE.md` / `AGENTS.md`: coding standards and directory boundaries
 
-## Deliberately out of scope
+## Disclaimer and License
 
-- **Voice/video calls**: Telegram does not expose them through TDLib's public API; it would mean rewriting the stack.
-- **Secret chats (E2E)**: TDLib has the types but the pitfalls are expensive. Not in v1; revisit for v2.
-- **Multiple accounts**: v1 is single-account.
-- **Mobile, Moments**: no matching entities on the Telegram side. (Mini Apps are supported as Telegram Mini Apps.)
-
-## Disclaimer
-
-- A personal, study-oriented project. Not affiliated with or endorsed by Telegram or Tencent.
-
-## License
-
-The code is released under the **MIT** license — see [LICENSE](LICENSE).
+This is a personal, educational project with no affiliation to Telegram or Tencent. Released under the MIT License; see [LICENSE](LICENSE).
