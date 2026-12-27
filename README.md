@@ -2,7 +2,7 @@
 
 基于 TDLib 与 Electron 的 Windows Telegram 桌面客户端，界面依据本机微信 4.x 的实测布局与尺寸构建。
 
-[中文](README.md) · [English](README.en.md)
+[中文](README.md) | [English](README.en.md)
 
 项目处于早期开发阶段：功能、IPC 契约与数据结构尚未稳定，安装包尚未经过代码签名与完整安装验证。当前不适用于日常主力使用，请勿使用重要账号进行测试。
 

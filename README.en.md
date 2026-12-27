@@ -2,7 +2,7 @@
 
 A Windows Telegram desktop client built with TDLib and Electron, styled after measured layout and dimensions from WeChat 4.x.
 
-[中文](README.md) · [English](README.en.md)
+[中文](README.md) | [English](README.en.md)
 
 This project is in early development: features, the IPC contract, and data structures are subject to change, and the installer has not yet been code-signed or test-installed. It is not intended for daily use or primary accounts.
 
