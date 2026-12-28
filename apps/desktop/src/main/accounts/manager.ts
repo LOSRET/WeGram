@@ -349,6 +349,11 @@ export class AccountManager {
     await Promise.allSettled(this.all().map((runtime) => runtime.adapter.setProxy(config)))
   }
 
+  /** 优先使用 IPv6: the same rule — one setting, every client. */
+  async setPreferIpv6(prefer: boolean): Promise<void> {
+    await Promise.allSettled(this.all().map((runtime) => runtime.adapter.setPreferIpv6(prefer)))
+  }
+
   async stopAll(): Promise<void> {
     await Promise.allSettled(this.all().map((runtime) => runtime.adapter.stop()))
   }

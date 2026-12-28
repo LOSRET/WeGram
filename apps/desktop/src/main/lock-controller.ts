@@ -66,6 +66,37 @@ export function createLockController(deps: {
     }
   }
 
+  const assertNotBlocked = (now: number): void => {
+    if (now < blockedUntil) {
+      const seconds = Math.max(1, Math.ceil((blockedUntil - now) / 1000))
+      throw new AppError('rate_limited', `尝试次数过多，${seconds} 秒后再试`, seconds)
+    }
+  }
+
+  const failAttempt = (now: number, message: string): never => {
+    attempts += 1
+    if (attempts >= MAX_ATTEMPTS) {
+      attempts = 0
+      blockedUntil = now + BLOCK_MS
+      throw new AppError('rate_limited', '尝试次数过多，请 30 秒后再试', 30)
+    }
+    throw new AppError('invalid_payload', `${message}，还可以尝试 ${MAX_ATTEMPTS - attempts} 次`)
+  }
+
+  /**
+   * Verifies a PIN against the stored hash and shares the attempt budget between
+   * `unlock` and `lock:set` — otherwise changing or disabling the lock would be an
+   * unlimited oracle for guessing the PIN.
+   */
+  const checkPin = (pin: string | undefined, message: string): void => {
+    const now = Date.now()
+    assertNotBlocked(now)
+    const hash = getPinHash(deps.uiDb)
+    if (!pin || !hash || !verifyPinHash(pin, hash)) failAttempt(now, message)
+    attempts = 0
+    blockedUntil = 0
+  }
+
   const lock = (): LockState => {
     const prefs = getLockPrefs(deps.uiDb)
     if (!prefs.enabled || locked) return state()
@@ -83,23 +114,7 @@ export function createLockController(deps: {
       return state()
     }
     if (!locked) return state()
-    const now = Date.now()
-    if (now < blockedUntil) {
-      const seconds = Math.max(1, Math.ceil((blockedUntil - now) / 1000))
-      throw new AppError('rate_limited', `尝试次数过多，${seconds} 秒后再试`, seconds)
-    }
-    const hash = getPinHash(deps.uiDb)
-    if (!hash || !verifyPinHash(pin, hash)) {
-      attempts += 1
-      if (attempts >= MAX_ATTEMPTS) {
-        attempts = 0
-        blockedUntil = now + BLOCK_MS
-        throw new AppError('rate_limited', '尝试次数过多，请 30 秒后再试', 30)
-      }
-      throw new AppError('invalid_payload', `密码不正确，还可以尝试 ${MAX_ATTEMPTS - attempts} 次`)
-    }
-    attempts = 0
-    blockedUntil = 0
+    checkPin(pin, '密码不正确')
     locked = false
     deps.publish(false)
     return state()
@@ -120,22 +135,19 @@ export function createLockController(deps: {
         setPinHash(deps.uiDb, hashPin(input.pin))
         setLockEnabled(deps.uiDb, true)
       } else if (input.pin !== undefined) {
-        if (!input.currentPin || !verifyPinHash(input.currentPin, getPinHash(deps.uiDb))) {
-          throw new AppError('invalid_payload', '当前密码不正确')
-        }
+        checkPin(input.currentPin, '当前密码不正确')
         if (!PIN_PATTERN.test(input.pin)) {
           throw new AppError('invalid_payload', '请设置 4–8 位数字密码')
         }
         setPinHash(deps.uiDb, hashPin(input.pin))
       }
     } else if (prefs.enabled) {
-      if (!input.currentPin || !verifyPinHash(input.currentPin, getPinHash(deps.uiDb))) {
-        throw new AppError('invalid_payload', '当前密码不正确')
-      }
+      checkPin(input.currentPin, '当前密码不正确')
       clearLockPin(deps.uiDb)
       setLockEnabled(deps.uiDb, false)
       locked = false
       attempts = 0
+      blockedUntil = 0
       deps.publish(false)
     }
     if (input.autoLockMinutes !== undefined) {

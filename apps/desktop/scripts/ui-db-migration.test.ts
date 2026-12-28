@@ -128,4 +128,35 @@ describe('ui.db migration', () => {
     expect(second.listAccounts()).toHaveLength(1)
     second.close()
   })
+
+  it('finishes the copy when a previous run crashed between rename and copy', () => {
+    writeLegacyStore()
+    // Simulate the state after renameLegacyTables committed but before copyLegacyRows:
+    // the three old tables are renamed and the new schema has not been created yet.
+    const crashed = new DatabaseSync(file)
+    crashed.exec(`
+      ALTER TABLE chat_ui_state RENAME TO chat_ui_state_legacy;
+      ALTER TABLE comment_ui_state RENAME TO comment_ui_state_legacy;
+      ALTER TABLE topic_ui_state RENAME TO topic_ui_state_legacy;
+    `)
+    crashed.close()
+
+    const db = new UiDatabase(file)
+    db.open()
+
+    expect(db.getDraft(1, 42)).toEqual({ text: '迁移草稿', replyTo: 7 })
+    expect(db.getScrollAnchor(1, 42)).toEqual({ messageId: 12345, offset: 12 })
+    expect(db.getCommentAnchor(1, 42, 900)).toEqual({ messageId: 4711, offset: -8 })
+    expect(db.getTopicDraft(1, 42, 3)).toEqual({ text: '话题草稿' })
+
+    // The legacy tables are gone, so a later open has nothing left to copy.
+    const check = new DatabaseSync(file)
+    const tables = check
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE '%_legacy'")
+      .all() as Array<{ name: string }>
+    expect(tables).toEqual([])
+    check.close()
+
+    db.close()
+  })
 })

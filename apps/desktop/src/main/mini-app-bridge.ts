@@ -177,7 +177,8 @@ export function handleMiniAppEvent(
       return
     case 'web_app_set_header_color':
     case 'web_app_set_background_color':
-    case 'web_app_set_bottom_bar_color':
+      // Colour events this client has no surface for; they are not CloudStorage calls.
+      return
     case 'web_app_invoke_custom_method':
       return invokeCloudStorage(data, host)
     case 'web_app_biometry_get_info':

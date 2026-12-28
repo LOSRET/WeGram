@@ -317,7 +317,9 @@ export function createUpdateHandler(deps: UpdateDeps): (update: TdObject) => Pro
        */
       case 'updateForumTopic': {
         const chatId = Number(update.chat_id ?? 0)
-        if (!(chatId > 0)) return
+        // Supergroups, channels and forums have negative TDLib chat ids; only
+        // zero / non-numeric ids are invalid here.
+        if (!Number.isFinite(chatId) || chatId === 0) return
         /**
          * The update carries the topic's read watermark, which is the one number
          * TDLib confirms for a read: a scoped `viewMessages` moves it even while
@@ -345,7 +347,7 @@ export function createUpdateHandler(deps: UpdateDeps): (update: TdObject) => Pro
        */
       case 'updateForumTopicInfo': {
         const chatId = Number(update.info?.chat_id ?? update.chat_id ?? 0)
-        if (chatId > 0) deps.emit({ type: 'topics', chatId })
+        if (Number.isFinite(chatId) && chatId !== 0) deps.emit({ type: 'topics', chatId })
         return
       }
       /** 以聊天方式查看 / 以话题方式查看 flips the summary's `forum` flag. */
@@ -542,7 +544,7 @@ async function emitNotification(
   if (type?._ !== 'notificationTypeNewMessage' || !type.message) return
   const message = type.message
   const chatId = Number(message.chat_id)
-  if (!Number.isFinite(chatId) || chatId <= 0) return
+  if (!Number.isFinite(chatId) || chatId === 0) return
   let title = ''
   try {
     const chat = await deps.invoke({ _: 'getChat', chat_id: chatId })

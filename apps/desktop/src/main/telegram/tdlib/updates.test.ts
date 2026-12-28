@@ -120,3 +120,64 @@ describe('poll content updates', () => {
     })
   })
 })
+
+describe('negative chat ids (groups, channels and forums)', () => {
+  it('emits topic read and refresh ops for a forum with a negative chat id', async () => {
+    const deps = updateDeps(vi.fn())
+
+    await createUpdateHandler(deps)({
+      _: 'updateForumTopic',
+      chat_id: -1001234567890,
+      forum_topic_id: 7,
+      last_read_inbox_message_id: 55,
+    })
+
+    expect(deps.emit).toHaveBeenNthCalledWith(1, {
+      type: 'topics',
+      chatId: -1001234567890,
+      ops: [{ op: 'read', topicId: 7, upToMessageId: 55 }],
+    })
+    expect(deps.emit).toHaveBeenNthCalledWith(2, { type: 'topics', chatId: -1001234567890 })
+  })
+
+  it('emits a topic refresh for updateForumTopicInfo inside info', async () => {
+    const deps = updateDeps(vi.fn())
+
+    await createUpdateHandler(deps)({
+      _: 'updateForumTopicInfo',
+      info: { chat_id: -1001234567890 },
+    })
+
+    expect(deps.emit).toHaveBeenCalledWith({ type: 'topics', chatId: -1001234567890 })
+  })
+
+  it('emits a desktop notification for a supergroup or channel', async () => {
+    const invoke = vi.fn(async () => ({ title: '群' }))
+    const deps = updateDeps(invoke)
+
+    await createUpdateHandler(deps)({
+      _: 'updateNotification',
+      notification: {
+        date: 1,
+        type: {
+          _: 'notificationTypeNewMessage',
+          message: {
+            id: 9,
+            chat_id: -1001234567890,
+            content: { _: 'messageText', text: { text: 'hi' } },
+          },
+        },
+      },
+    })
+
+    expect(deps.emit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'notification',
+        chatId: -1001234567890,
+        messageId: 9,
+        title: '群',
+        text: 'hi',
+      }),
+    )
+  })
+})

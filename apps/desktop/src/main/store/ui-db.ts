@@ -173,16 +173,6 @@ CREATE TABLE IF NOT EXISTS miniapp_biometry (
   PRIMARY KEY (user_id, bot_user_id)
 );
 
-CREATE TABLE IF NOT EXISTS media_cache (
-  file_id      INTEGER PRIMARY KEY,
-  remote_id    TEXT UNIQUE,
-  local_path   TEXT,
-  size         INTEGER,
-  last_used_at INTEGER,
-  pinned       INTEGER NOT NULL DEFAULT 0
-);
-
-CREATE INDEX IF NOT EXISTS idx_media_lru ON media_cache(pinned, last_used_at);
 `
 
 export class UiDatabase {
@@ -208,9 +198,12 @@ export class UiDatabase {
     // is the usual SQLite default for a single-owner file.
     const db = new DatabaseSync(this.file, { timeout: 5_000 })
     try {
-      const legacy = this.renameLegacyTables(db)
+      this.renameLegacyTables(db)
       db.exec(SCHEMA)
-      if (legacy) this.copyLegacyRows(db)
+      // Legacy tables may still exist after a crash between the rename and the
+      // copy below; copyLegacyRows decides from the tables themselves, not from
+      // what this particular open just renamed.
+      this.copyLegacyRows(db)
       db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`)
     } catch (error) {
       // A store already stuck in WAL with sidecars this process cannot write can
@@ -229,26 +222,24 @@ export class UiDatabase {
    * renamed here and the new ones are created by `SCHEMA`; the rows are copied
    * under the first account's id afterwards. Answers whether anything was moved.
    */
-  private renameLegacyTables(db: DatabaseSync): boolean {
-    const legacyChat = this.hasTable(db, 'chat_ui_state')
-      && !this.hasColumn(db, 'chat_ui_state', 'account_id')
-    if (!legacyChat) return false
+  private renameLegacyTables(db: DatabaseSync): void {
+    const toRename = ['chat_ui_state', 'comment_ui_state', 'topic_ui_state'].filter(
+      (table) => this.hasTable(db, table) && !this.hasColumn(db, table, 'account_id'),
+    )
+    // The v1 `accounts` table was declared but never written by a single
+    // version of the app; the new one has different columns, so it is rebuilt.
+    const staleAccounts =
+      this.hasTable(db, 'accounts') && !this.hasColumn(db, 'accounts', 'dir')
+    if (toRename.length === 0 && !staleAccounts) return
 
     logger.info('migrating ui.db to the per-account layout')
     db.exec('BEGIN')
     try {
-      for (const table of ['chat_ui_state', 'comment_ui_state', 'topic_ui_state']) {
-        if (this.hasTable(db, table) && !this.hasColumn(db, table, 'account_id')) {
-          db.exec(`ALTER TABLE ${table} RENAME TO ${table}_legacy`)
-        }
+      for (const table of toRename) {
+        db.exec(`ALTER TABLE ${table} RENAME TO ${table}_legacy`)
       }
-      // The v1 `accounts` table was declared but never written by a single
-      // version of the app; the new one has different columns, so it is rebuilt.
-      if (this.hasTable(db, 'accounts') && !this.hasColumn(db, 'accounts', 'dir')) {
-        db.exec('DROP TABLE accounts')
-      }
+      if (staleAccounts) db.exec('DROP TABLE accounts')
       db.exec('COMMIT')
-      return true
     } catch (error) {
       db.exec('ROLLBACK')
       throw error
@@ -257,11 +248,16 @@ export class UiDatabase {
 
   /** Copies the single-account rows under account 1, then drops the old tables. */
   private copyLegacyRows(db: DatabaseSync): void {
+    const legacyTables = ['chat_ui_state', 'comment_ui_state', 'topic_ui_state'].filter(
+      (table) => this.hasTable(db, `${table}_legacy`),
+    )
+    if (legacyTables.length === 0) return
+
     db.exec('BEGIN')
     try {
       if (this.hasTable(db, 'chat_ui_state_legacy')) {
         db.exec(`
-          INSERT INTO chat_ui_state
+          INSERT OR IGNORE INTO chat_ui_state
             (account_id, chat_id, draft_text, draft_entities, draft_reply_to,
              scroll_anchor_id, scroll_offset, last_painted_at)
           SELECT ${FIRST_ACCOUNT_ID}, chat_id, draft_text, draft_entities, draft_reply_to,
@@ -271,7 +267,7 @@ export class UiDatabase {
       }
       if (this.hasTable(db, 'comment_ui_state_legacy')) {
         db.exec(`
-          INSERT INTO comment_ui_state
+          INSERT OR IGNORE INTO comment_ui_state
             (account_id, chat_id, message_id, anchor_id, anchor_offset, last_painted_at)
           SELECT ${FIRST_ACCOUNT_ID}, chat_id, message_id, anchor_id, anchor_offset, last_painted_at
           FROM comment_ui_state_legacy`)
@@ -279,7 +275,7 @@ export class UiDatabase {
       }
       if (this.hasTable(db, 'topic_ui_state_legacy')) {
         db.exec(`
-          INSERT INTO topic_ui_state
+          INSERT OR IGNORE INTO topic_ui_state
             (account_id, chat_id, topic_id, draft_text, draft_reply_to,
              scroll_anchor_id, scroll_offset, last_painted_at)
           SELECT ${FIRST_ACCOUNT_ID}, chat_id, topic_id, draft_text, draft_reply_to,

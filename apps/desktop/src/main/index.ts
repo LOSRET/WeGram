@@ -200,16 +200,43 @@ async function bootstrap(): Promise<void> {
    */
   const isShell = (contents: Electron.WebContents | null): boolean =>
     mainWindow !== null && !mainWindow.isDestroyed() && contents === mainWindow.webContents
-  session.defaultSession.setPermissionRequestHandler((contents, permission, callback) => {
-    if (permission !== 'media') {
-      callback(true)
-      return
+  /**
+   * Our own pages come from the packaged `file://` bundle or the dev server. A
+   * Mini App guest is a remote https page and must not inherit app permissions.
+   */
+  const isAppRenderer = (contents: Electron.WebContents | null): boolean => {
+    if (!contents) return false
+    try {
+      const url = new URL(contents.getURL())
+      if (url.protocol === 'file:') return true
+      const devUrl = process.env['ELECTRON_RENDERER_URL']
+      return devUrl ? url.origin === new URL(devUrl).origin : false
+    } catch {
+      return false
     }
-    if (!isShell(contents)) logger.warn('refused microphone access outside the shell window')
-    callback(isShell(contents))
+  }
+  /**
+   * The microphone belongs to the shell only (语音消息). Text copy in our pages
+   * uses `navigator.clipboard.writeText`; every other permission — clipboard
+   * read, geolocation, notifications, … — is refused, so a remote Mini App page
+   * cannot read the clipboard or ask for location.
+   */
+  const allowedPermission = (
+    contents: Electron.WebContents | null,
+    permission: string,
+  ): boolean => {
+    if (permission === 'media') return isShell(contents)
+    return permission === 'clipboard-sanitized-write' && isAppRenderer(contents)
+  }
+  session.defaultSession.setPermissionRequestHandler((contents, permission, callback) => {
+    const allowed = allowedPermission(contents, permission)
+    if (!allowed && permission === 'media') {
+      logger.warn('refused microphone access outside the shell window')
+    }
+    callback(allowed)
   })
   session.defaultSession.setPermissionCheckHandler((contents, permission) =>
-    permission === 'media' ? isShell(contents) : true,
+    allowedPermission(contents, permission),
   )
 
   // Credentials come from the environment (.env in development) and, for a release
@@ -312,6 +339,17 @@ async function bootstrap(): Promise<void> {
       // while an account is signed in (see syncWindowsToAuth).
       if (event.type === 'auth') syncWindowsToAuth(event.state)
       if (event.type === 'connection') lastConnection = event.state
+    }
+    // A login window only follows its own authorization stream. Its chats and
+    // messages must not reach the event bus: every window receives the bus, and
+    // the shell would apply another account's data to the account it is showing.
+    if (
+      !isActive &&
+      event.type !== 'auth' &&
+      event.type !== 'boot' &&
+      event.type !== 'connection'
+    ) {
+      return
     }
     if (bus) publishAdapterEvent(bus, accountId, event)
   }
@@ -455,6 +493,14 @@ async function bootstrap(): Promise<void> {
   function activateAccount(runtime: AccountRuntime): void {
     // File ids are per account and the viewer is about to switch adapters.
     clearViewerBuffered()
+    // Auxiliary windows belong to the account that opened them. Leaving them up
+    // would show account A's media/settings over account B, and the viewer's
+    // save/copy/stream calls would use B's adapter with A's file ids.
+    closeViewer()
+    closeMiniAppWindow()
+    closeInstantViewWindow()
+    closeReportWindow()
+    closeSettingsWindow()
     adapter = runtime.adapter
     lastConnection = runtime.connection
     // The old account's conversation is gone; a toast for that chat must not be
@@ -837,8 +883,9 @@ function cancelPendingLogin(accountId: number): void {
 function showMainWindow(theme: 'light' | 'dark', closeLogin: 'immediate' | 'after-ready'): void {
   const existing = mainWindow
   if (existing && !existing.isDestroyed()) {
-    if (existing.isMinimized()) existing.restore()
-    existing.focus()
+    // The window may be hidden (关闭到托盘 + logout 取消了 close); focus() alone
+    // does not show it again.
+    raiseShellAboveViewer(existing)
     closeLoginWindow()
     return
   }

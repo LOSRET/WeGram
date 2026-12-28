@@ -9,6 +9,7 @@ import {
   history,
   historyAround,
   historyNewer,
+  listChats,
   openChat,
   openUsernameChat,
   sendAlbum,
@@ -61,6 +62,23 @@ function rawMessage(id: number, text: string): TdObject {
     content: { _: 'messageText', text: { _: 'formattedText', text } },
   }
 }
+
+describe('listChats', () => {
+  it('keeps the rest of the page when one getChat fails', async () => {
+    const { deps } = makeDeps((method) => {
+      if (method._ === 'getChats') return { chat_ids: [1, 2, 3] }
+      if (method._ === 'getChat') {
+        if (method.chat_id === 2) throw new Error('CHAT_NOT_FOUND')
+        return { id: method.chat_id, title: `chat ${method.chat_id}` }
+      }
+      throw new Error(`unexpected ${String(method._)}`)
+    })
+
+    const chats = await listChats(deps, { limit: 10, offset: 0 })
+
+    expect(chats.map((chat) => chat.id)).toEqual([1, 3])
+  })
+})
 
 describe('openChat', () => {
   it('loads the chat without marking it read', async () => {

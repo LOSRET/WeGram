@@ -36,10 +36,21 @@ export async function listChats(
   })
   const ids: number[] = asArray<number>(response.chat_ids)
   const page = ids.slice(input.offset, input.offset + input.limit)
-  const summaries = await Promise.all(page.map((id) => fetchChatSummary(deps, id)))
+  // A chat can be deleted between the list and its summary read; one vanished
+  // row must not fail the whole page (the live upsert path already skips it).
+  const fetched = await Promise.all(
+    page.map(async (id) => {
+      try {
+        return await fetchChatSummary(deps, id)
+      } catch {
+        return null
+      }
+    }),
+  )
+  const summaries = fetched.filter((chat): chat is ChatSummary => chat !== null)
   // Photos come second: the rows must not wait for one network round trip per
   // chat, so they are downloaded in the background and pushed as `chats` ops.
-  deps.prefetchChatAvatars(page)
+  deps.prefetchChatAvatars(summaries.map((chat) => chat.id))
   return summaries
 }
 

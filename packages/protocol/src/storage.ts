@@ -3,9 +3,8 @@ import { z } from 'zod'
 /**
  * 数据与存储 (design doc §9.11.3): the local cache TDLib keeps for this account.
  *
- * TDLib owns those files — WeGram never deletes one itself, and the unused
- * `media_cache` LRU table in `ui.db` stays unused — so the panel only paints
- * TDLib's own statistics and asks it to trim. The ceiling itself is a property of
+ * TDLib owns those files — WeGram never deletes one itself — so the panel only
+ * paints TDLib's own statistics and asks it to trim. The ceiling itself is a property of
  * this machine rather than of the account, which is why it lives in `ui.db`.
  *
  * The cache is partitioned the way the official client's 清理缓存 dialog

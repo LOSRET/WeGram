@@ -17,7 +17,6 @@ import type {
 } from '@wegram/protocol'
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, nativeImage, shell } from 'electron'
 
-import { FIRST_ACCOUNT_ID } from '../accounts/ids'
 import { canLaunchAtLogin, getLaunchAtLogin, setLaunchAtLogin } from '../autostart'
 import { closeLoginWindow } from '../login-window'
 import { drop, hold } from '../media/leases'
@@ -189,12 +188,6 @@ export function createHandlers({
   onMediaCleared,
 }: HandlerDeps): IpcHandlerMap {
   const biometry = createMiniAppBiometry(uiDb)
-  /**
-   * 多账号: the shell's drafts and reading positions belong to the account it is
-   * showing. Until the account manager lands there is exactly one account, the
-   * directory the single-account build wrote (main/accounts/ids.ts).
-   */
-  const uiAccount = FIRST_ACCOUNT_ID
   /** 自动下载 + 保存位置, read from `ui.db` on every call (no cache to go stale). */
   const downloadsState = () => ({ auto: getAutoDownload(uiDb), savePath: getDownloadPath(uiDb) })
   /**
@@ -628,7 +621,8 @@ export function createHandlers({
       }),
     'stickers:customEmoji': (payload) => adapter.customEmojiStickers(payload.ids),
 
-    'ui:saveDraft': (payload) => {
+    'ui:saveDraft': (payload, context) => {
+      const uiAccount = accountIdFor(context.senderId)
       if (payload.topicId !== undefined) {
         uiDb.saveTopicDraft(
           uiAccount,
@@ -654,11 +648,14 @@ export function createHandlers({
           : null,
       )
     },
-    'ui:getDraft': (payload) =>
-      payload.topicId === undefined
+    'ui:getDraft': (payload, context) => {
+      const uiAccount = accountIdFor(context.senderId)
+      return payload.topicId === undefined
         ? uiDb.getDraft(uiAccount, payload.chatId)
-        : uiDb.getTopicDraft(uiAccount, payload.chatId, payload.topicId),
-    'ui:saveAnchor': (payload) => {
+        : uiDb.getTopicDraft(uiAccount, payload.chatId, payload.topicId)
+    },
+    'ui:saveAnchor': (payload, context) => {
+      const uiAccount = accountIdFor(context.senderId)
       if (payload.topicId !== undefined) {
         uiDb.saveTopicAnchor(
           uiAccount,
@@ -676,21 +673,23 @@ export function createHandlers({
         payload.messageId === null ? 0 : payload.offset,
       )
     },
-    'ui:getAnchor': (payload) =>
-      payload.topicId === undefined
+    'ui:getAnchor': (payload, context) => {
+      const uiAccount = accountIdFor(context.senderId)
+      return payload.topicId === undefined
         ? uiDb.getScrollAnchor(uiAccount, payload.chatId)
-        : uiDb.getTopicAnchor(uiAccount, payload.chatId, payload.topicId),
-    'ui:saveCommentAnchor': (payload) => {
+        : uiDb.getTopicAnchor(uiAccount, payload.chatId, payload.topicId)
+    },
+    'ui:saveCommentAnchor': (payload, context) => {
       uiDb.saveCommentAnchor(
-        uiAccount,
+        accountIdFor(context.senderId),
         payload.chatId,
         payload.messageId,
         payload.anchorMessageId,
         payload.offset,
       )
     },
-    'ui:getCommentAnchor': (payload) =>
-      uiDb.getCommentAnchor(uiAccount, payload.chatId, payload.messageId),
+    'ui:getCommentAnchor': (payload, context) =>
+      uiDb.getCommentAnchor(accountIdFor(context.senderId), payload.chatId, payload.messageId),
     'ui:getRecentEmoji': () => readRecentEmoji(uiDb),
     'ui:saveRecentEmoji': (payload) => {
       uiDb.setSetting(RECENT_EMOJI_KEY, JSON.stringify(payload.emoji.slice(0, RECENT_EMOJI_LIMIT)))
@@ -949,13 +948,15 @@ export function createHandlers({
       if (payload.config !== undefined) {
         if (!payload.config) {
           // 关闭代理: forget the manual endpoint and use no proxy at all.
-          await adapter.setProxy(null)
+          // Every account's client carries its own proxy copy, so the write
+          // goes through the manager rather than the active adapter alone.
+          await accounts.setProxy(null)
           proxyController.markApplied(null)
           store.setProxy(null)
           store.setProxyMode('off')
         } else {
           const resolved = resolveProxySecrets(payload.config, previous)
-          await adapter.setProxy(resolved)
+          await accounts.setProxy(resolved)
           proxyController.markApplied(resolved)
           store.setProxy(toStoredProxy(payload.config, previous))
           store.setProxyMode('manual')
@@ -973,7 +974,7 @@ export function createHandlers({
     'network:connection': () => connection(),
     'network:set': async (payload) => {
       // Same rule as the proxy: only persist what the protocol layer accepted.
-      await adapter.setPreferIpv6(payload.preferIpv6)
+      await accounts.setPreferIpv6(payload.preferIpv6)
       store.setPreferIpv6(payload.preferIpv6)
     },
 

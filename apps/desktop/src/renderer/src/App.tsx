@@ -88,25 +88,41 @@ export function App() {
       // shell fetches the list itself the moment it becomes ready.
       if (useAppStore.getState().auth.kind !== 'ready' || resyncing) return
       resyncing = true
+      const accountId = useAppStore.getState().activeAccountId
       try {
         const [chats, archivedChats] = await Promise.all([
           invoke('chats:list', { limit: RESYNC_CHAT_LIMIT, offset: 0 }),
           invoke('chats:list', { limit: RESYNC_CHAT_LIMIT, offset: 0, list: 'archive' }),
         ])
+        // A switch while the reads were in flight changed every collection they
+        // describe; merging now would put the old account's rows into the new one.
+        if (
+          useAppStore.getState().auth.kind !== 'ready' ||
+          useAppStore.getState().activeAccountId !== accountId
+        ) {
+          return
+        }
+        const state = useAppStore.getState()
         /**
-         * Merged, not replaced: the repair must fix what the gap left stale
-         * without dropping the pages 分页 had already loaded (a replace with one
-         * 100-row page would also throw the reader's list back to the top).
+         * A list still holding only the first page can be replaced, which also
+         * removes chats deleted during the gap. A list that has been paged further
+         * must keep its extra pages, so each fresh row goes through the chat-op
+         * router (an upsert removes the id from the other list, so an archive move
+         * missed during the gap cannot leave the chat in both lists).
          */
-        useAppStore.getState().mergeChats('main', chats)
-        useAppStore.getState().mergeChats('archive', archivedChats)
+        if (state.chats.length <= RESYNC_CHAT_LIMIT) state.setChats(chats)
+        else state.applyChatOps(chats.map((chat) => ({ op: 'upsert' as const, chat })))
+        if (state.archivedChats.length <= RESYNC_CHAT_LIMIT) state.setArchivedChats(archivedChats)
+        else
+          state.applyChatOps(archivedChats.map((chat) => ({ op: 'upsert' as const, chat })))
 
-        const activeChatId = useAppStore.getState().activeChatId
+        const activeChatId = state.activeChatId
         if (activeChatId !== null) {
           const page = await invoke('messages:history', {
             chatId: activeChatId,
             limit: RESYNC_MESSAGE_LIMIT,
           })
+          if (useAppStore.getState().activeAccountId !== accountId) return
           /**
            * Applied as ops, not written with `setHistory`: `setHistory` replaces the
            * whole list with one page, which would throw away every older page a reader
@@ -114,6 +130,32 @@ export function App() {
            * changed, which is exactly "repair without moving the viewport".
            */
           const ops: MessageOp[] = page.messages.map((message) => ({ op: 'replace', message }))
+          /**
+           * The fresh page is the newest window. A delivered message that was in
+           * memory inside that id range and is absent from the page was deleted
+           * while events were lost; pending/failed rows are local and stay. Forums
+           * page by topic, so they keep the replace-only repair.
+           */
+          const chat = findChat(state, activeChatId)
+          const oldest = page.messages[0]?.id
+          if (
+            chat?.forum !== true &&
+            oldest !== undefined &&
+            (state.historyTopicByChat[activeChatId] ?? null) === null
+          ) {
+            const present = new Set(page.messages.map((message) => message.id))
+            const missing = (state.messagesByChat[activeChatId] ?? [])
+              .filter(
+                (message) =>
+                  message.id >= oldest &&
+                  message.sendingState === undefined &&
+                  !present.has(message.id),
+              )
+              .map((message) => message.id)
+            if (missing.length > 0) {
+              ops.push({ op: 'delete', chatId: activeChatId, messageIds: missing })
+            }
+          }
           useAppStore.getState().applyMessageOps(activeChatId, ops)
         }
       } catch (cause) {
@@ -154,6 +196,17 @@ export function App() {
         store.setConnection(event.payload)
       }),
       /**
+       * These carry a `seq` but are acted on by other windows (the login window
+       * and the settings window). The shell still has to advance its baseline, or
+       * the next shell event looks like a gap and starts an unnecessary resync.
+       */
+      window.tg.on('evt:boot', (event) => {
+        track(event.seq)
+      }),
+      window.tg.on('evt:proxy', (event) => {
+        track(event.seq)
+      }),
+      /**
        * 多账号: the account list the switcher paints. Global channel: it describes
        * the app, not one account's stream.
        */
@@ -177,10 +230,12 @@ export function App() {
       }),
       window.tg.on('evt:chats', (event) => {
         track(event.seq)
+        if (event.accountId !== useAppStore.getState().activeAccountId) return
         store.applyChatOps(event.payload.ops)
       }),
       window.tg.on('evt:messages', (event) => {
         track(event.seq)
+        if (event.accountId !== useAppStore.getState().activeAccountId) return
         const { chatId, ops } = event.payload
         store.applyMessageOps(chatId, ops)
         // 话题: an arrival is the only signal a topic row's own counter gets, so
@@ -189,14 +244,17 @@ export function App() {
       }),
       window.tg.on('evt:avatars', (event) => {
         track(event.seq)
+        if (event.accountId !== useAppStore.getState().activeAccountId) return
         store.setUserAvatars(event.payload.avatars)
       }),
       window.tg.on('evt:status', (event) => {
         track(event.seq)
+        if (event.accountId !== useAppStore.getState().activeAccountId) return
         store.setPeerStatus(event.payload.userId, event.payload.status)
       }),
       window.tg.on('evt:typing', (event) => {
         track(event.seq)
+        if (event.accountId !== useAppStore.getState().activeAccountId) return
         // `updateChatAction` is a one-shot event: without an expiry timer the
         // header would claim "typing" forever (§6.1).
         const { chatId, until } = event.payload
@@ -209,6 +267,7 @@ export function App() {
       }),
       window.tg.on('evt:file', (event) => {
         track(event.seq)
+        if (event.accountId !== useAppStore.getState().activeAccountId) return
         const payload = event.payload
         useAppStore.getState().setMediaProgress(
           payload.fileId,
@@ -232,6 +291,7 @@ export function App() {
       }),
       window.tg.on('evt:stickerSets', (event) => {
         track(event.seq)
+        if (event.accountId !== useAppStore.getState().activeAccountId) return
         store.noteStickerSetsChanged()
       }),
       /**
@@ -241,6 +301,7 @@ export function App() {
        */
       window.tg.on('evt:topics', (event) => {
         track(event.seq)
+        if (event.accountId !== useAppStore.getState().activeAccountId) return
         const { chatId, ops } = event.payload
         /**
          * Whole rows (a topic read answers `getForumTopic`): patch them and do NOT
