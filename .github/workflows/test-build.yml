@@ -2,8 +2,11 @@ name: Test Build
 
 # Every pushed commit on any branch produces a downloadable test installer:
 # version `<package.json version>-<short sha>`, attached to this run as a
-# workflow artifact for 14 days. Test builds never create tags, releases, or
-# publish anything; real releases stay in release.yml.
+# workflow artifact for 14 days. A push to `main` also refreshes the rolling
+# pre-release `test` (old assets removed, new ones uploaded), so that page only
+# ever holds the newest main build — except version-bump pushes, which are
+# published by release.yml instead. Version tags and stable Releases stay in
+# release.yml.
 on:
   push:
     branches: ['**']
@@ -12,10 +15,18 @@ on:
 permissions:
   contents: read
 
+# Queue runs per ref instead of cancelling, so every commit still gets its
+# artifact and main's rolling pre-release is updated in push order.
+concurrency:
+  group: test-build-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   package:
     name: Package test build (Windows x64)
     runs-on: windows-latest
+    permissions:
+      contents: write # update the rolling `test` pre-release on main
     # The NSIS build needs nsis + winCodeSign downloads and an Electron dist; 45 min is ample.
     timeout-minutes: 45
     defaults:
@@ -24,6 +35,8 @@ jobs:
     steps:
       - name: Check out the pushed commit
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 2 # HEAD~1 lets us tell a version-bump push from a regular commit
 
       - name: Resolve the test version
         id: version
@@ -35,6 +48,21 @@ jobs:
           "version=$version" >> $env:GITHUB_OUTPUT
           "sha=$sha" >> $env:GITHUB_OUTPUT
           Write-Host "Test build version $version from commit $env:GITHUB_SHA"
+
+      - name: Check whether this push bumps the version
+        id: bump
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $head = (git show 'HEAD:package.json' | ConvertFrom-Json).version
+          $parent = $null
+          try { $parent = (git show 'HEAD~1:package.json' | ConvertFrom-Json).version } catch { $parent = $null }
+          if ($parent -and $parent -ne $head) {
+            "is_bump=true" >> $env:GITHUB_OUTPUT
+            Write-Host "Version bump $parent -> $head: skipping the rolling pre-release"
+          }
+          else {
+            "is_bump=false" >> $env:GITHUB_OUTPUT
+          }
 
       - name: Install pnpm
         uses: pnpm/action-setup@v6 # no version input: packageManager in package.json wins
@@ -110,15 +138,62 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Refresh the rolling pre-release
+        if: github.ref == 'refs/heads/main' && steps.bump.outputs.is_bump != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TEST_VERSION: ${{ steps.version.outputs.version }}
+          TAG: test
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $notes = @(
+            'Rolling test build of `main` — the assets below are replaced on every push to `main`.'
+            ''
+            "- version: ``$env:TEST_VERSION``"
+            "- commit: ``$env:GITHUB_SHA``"
+            "- run: $env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
+            ''
+            'Not a stable release; stable installers live on the version-tagged Releases.'
+          ) -join "`n"
+          $assets = @(Get-ChildItem apps/desktop/release -File |
+            Where-Object { $_.Extension -in '.exe', '.blockmap' -or $_.Name -eq 'BUILD-INFO.txt' } |
+            ForEach-Object FullName)
+          if ($assets.Count -eq 0) { throw 'electron-builder produced no installer.' }
+
+          gh release view $env:TAG --json tagName *> $null
+          if ($LASTEXITCODE -eq 0) {
+            # Move the tag to the pushed commit so the rolling pre-release sorts as newest.
+            git tag -f $env:TAG $env:GITHUB_SHA
+            git push --force origin "refs/tags/$env:TAG"
+            # Drop the previous commit's assets so only the newest main build remains.
+            $old = @(gh release view $env:TAG --json assets --jq '.assets[].name')
+            foreach ($name in $old) {
+              if ($name) { gh release delete-asset $env:TAG $name -y }
+            }
+            gh release edit $env:TAG --title 'WeGram Test Build' --notes $notes --prerelease
+            gh release upload $env:TAG @assets --clobber
+          }
+          else {
+            gh release create $env:TAG @assets --target $env:GITHUB_SHA `
+              --title 'WeGram Test Build' --notes $notes --prerelease
+          }
+
       - name: Summarize the build
         env:
           TEST_VERSION: ${{ steps.version.outputs.version }}
+          IS_BUMP: ${{ steps.bump.outputs.is_bump }}
         run: |
+          $rolling = if ($env:IS_BUMP -eq 'true') {
+            '- rolling pre-release: skipped (version-bump push, release.yml publishes it)'
+          }
+          else {
+            '- rolling pre-release: ``test`` on pushes to main (assets replaced each time)'
+          }
           @(
             '### WeGram test build'
             ''
             "- version: ``$env:TEST_VERSION``"
             "- commit: ``$env:GITHUB_SHA``"
             "- artifact: ``wegram-test-win-x64-${{ steps.version.outputs.sha }}`` (retention 14 days)"
-            '- this run does not create a tag or a GitHub Release'
+            $rolling
           ) | Add-Content $env:GITHUB_STEP_SUMMARY

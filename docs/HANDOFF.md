@@ -91,7 +91,7 @@ pnpm workspace, W1 + W2 + the W3 main body implemented, plus the private-chat P0
 | 机器人 | inline-keyboard callbacks end to end (`bots:callback` → `getCallbackQueryAnswer`; answer as toast / alert dialog / URL), the composer's `/` command list (`bots:commands`, lazily asked) and its 小程序 button when the bot's menu is a Web App, clickable `botCommand` entities that send the command, the custom reply keyboard with its removal, 强制回复 (the row is offered as the reply target), the bot's profile card (简介 / commands / menu button), inline bots (`@bot query` → `bots:inlineQuery` / `bots:inlineSend`, a result panel above the input), 添加成员 (`chats:addMember` → `addChatMembers`), which is how a bot joins a group, and the first-open screen (empty bot chat → `botInfo.description` + 开始 → ordinary `/start` send, including a validated one-shot deep-link payload); the fixture bot (`@wegram_helper`) serves all of it in the mock/preview |
 | Mini Apps | Telegram Web Apps open in their own frameless 560×780 window (`#miniapp`): a 48 px bot-name strip (⋯ native menu: 重载页面 / 使用条款 / 隐私政策 / 举报; ×), a sandboxed `WebContentsView` below it, and a preload that exposes only `TelegramWebviewProxy`. Entry points: the composer's 小程序 button beside 语音转文字, reply-keyboard Web App keys, inline-keyboard Web App buttons, the bot profile's 菜单, and `t.me/<bot>/<app>` links. The signed URL (TDLib `getWebAppUrl` / `openWebApp` / `getWebAppLinkUrl`) never leaves main; `closeWebApp` releases a launch, `sendWebAppData` carries `WebApp.sendData`, and 举报 re-enters the shell's report sheet (`evt:report`). A real ExViewer signed URL now renders and routes inside the guest (2026-11-26). Native Main/Secondary/Back/Settings controls, CloudStorage through TDLib custom requests, and Windows Hello with DPAPI-sealed per-user/bot tokens are implemented; the button/storage bridge is mock/CDP-verified and Windows Hello authorization + authentication passed on this machine. The mock uses an offline `data:` page; the browser preview cannot open the window and says so. Design doc §9.4.1 |
 | Proxy | 跟随系统代理 by default, `proxy:refresh` / `evt:proxy`, probe + 30 s retry, DPAPI-sealed secrets |
-| Packaging | `.github/workflows/release.yml`: version bump on `main` → NSIS installer → GitHub Release (proven by v0.1.0–v0.1.2); the installer has never been installed or signed. `.github/workflows/test-build.yml`: every pushed commit on any branch → test NSIS installer `<version>-<short sha>` as a 14-day workflow artifact, never a tag or Release |
+| Packaging | `.github/workflows/release.yml`: version bump on `main` → NSIS installer → GitHub Release (proven by v0.1.0–v0.1.2); the installer has never been installed or signed. `.github/workflows/test-build.yml`: every pushed commit on any branch → test NSIS installer `<version>-<short sha>` as a 14-day workflow artifact; regular pushes to `main` also force-move tag `test` to the commit and replace the assets of the rolling pre-release `test` (only the newest main build stays there, sorted at the top). A version-bump push skips that refresh; `release.yml` publishes the versioned Release instead |
 
 ### 1.2 What is proven, and what is not
 
@@ -1956,7 +1956,12 @@ means "end".
 - **Test packages**: `.github/workflows/test-build.yml` runs on every push to any branch and
   uploads `wegram-test-win-x64-<short sha>` (installer, blockmap, `BUILD-INFO.txt`) as a workflow
   artifact for 14 days; the stamped version is `<version>-<short sha>` and only exists in the
-  CI working tree. It needs the same two secrets and never tags or publishes a Release.
+  CI working tree. On a regular push to `main` it also creates/updates the rolling pre-release
+  tag `test` (title `WeGram Test Build`): the tag is force-moved to the pushed commit and
+  previous assets are deleted first, so the page only ever holds the newest main build and lists
+  it at the top. A push whose HEAD `package.json` version differs from HEAD~1 is a version bump
+  and skips this refresh (the artifact still builds); `release.yml` publishes that version.
+  It needs the same two secrets; version tags and stable Releases stay in `release.yml`.
 
 ---
 
