@@ -111,21 +111,6 @@ jobs:
           TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
         run: pnpm --filter @wegram/desktop package:win
 
-      - name: Write build info
-        env:
-          TEST_VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $info = @(
-            "WeGram test build (not a release)"
-            "version: $env:TEST_VERSION"
-            "commit: $env:GITHUB_SHA"
-            "ref: $env:GITHUB_REF_NAME"
-            "run: $env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
-            "built: $((Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'))"
-          )
-          $info | Set-Content apps/desktop/release/BUILD-INFO.txt -Encoding utf8
-
       - name: Upload the test installer as a workflow artifact
         uses: actions/upload-artifact@v7
         with:
@@ -133,7 +118,6 @@ jobs:
           path: |
             apps/desktop/release/*.exe
             apps/desktop/release/*.blockmap
-            apps/desktop/release/BUILD-INFO.txt
           # An empty pattern must fail the job instead of quietly publishing nothing.
           if-no-files-found: error
           retention-days: 14
@@ -156,7 +140,7 @@ jobs:
             'Not a stable release; stable installers live on the version-tagged Releases.'
           ) -join "`n"
           $assets = @(Get-ChildItem apps/desktop/release -File |
-            Where-Object { $_.Extension -in '.exe', '.blockmap' -or $_.Name -eq 'BUILD-INFO.txt' } |
+            Where-Object { $_.Extension -in '.exe', '.blockmap' } |
             ForEach-Object FullName)
           if ($assets.Count -eq 0) { throw 'electron-builder produced no installer.' }
 

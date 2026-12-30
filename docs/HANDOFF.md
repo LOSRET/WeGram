@@ -1954,7 +1954,7 @@ means "end".
   required (`TELEGRAM_API_ID`, `TELEGRAM_API_HASH`); `electron.vite.config.ts` inlines them into
   the **main bundle only**.
 - **Test packages**: `.github/workflows/test-build.yml` runs on every push to any branch and
-  uploads `wegram-test-win-x64-<short sha>` (installer, blockmap, `BUILD-INFO.txt`) as a workflow
+  uploads `wegram-test-win-x64-<short sha>` (installer, blockmap) as a workflow
   artifact for 14 days; the stamped version is `<version>-<short sha>` and only exists in the
   CI working tree. On a regular push to `main` it also creates/updates the rolling pre-release
   tag `test` (title `WeGram Test Build`): the tag is force-moved to the pushed commit and
