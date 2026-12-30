@@ -58,7 +58,7 @@ jobs:
           try { $parent = (git show 'HEAD~1:package.json' | ConvertFrom-Json).version } catch { $parent = $null }
           if ($parent -and $parent -ne $head) {
             "is_bump=true" >> $env:GITHUB_OUTPUT
-            Write-Host "Version bump $parent -> $head: skipping the rolling pre-release"
+            Write-Host "Version bump $parent -> ${head}: skipping the rolling pre-release"
           }
           else {
             "is_bump=false" >> $env:GITHUB_OUTPUT
