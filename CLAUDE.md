@@ -90,7 +90,7 @@ the current state and gaps.
 **Git and release**
 
 - Commits are GPG-signed (`commit.gpgsign=true`); never pass `--no-gpg-sign`; verify `git log -1 --format=%G?` prints `G`. One logical change per commit, Conventional Commit messages; small fix on current branch, multi-file feature/refactor on a new branch. Only commit/push when asked.
-- Root `package.json` is the only version source. Bump with `pnpm version X.Y.Z --no-git-tag-version && pnpm sync-version`; `check:version` fails on drift. Release packaging lives in `.github/workflows/release.yml` (push to `main` reads the version and publishes one GitHub release per new `v<version>`); `v*` tags and manual runs still work. The installer has not been installed or code-signed by an agent.
+- Root `package.json` is the only version source. Bump with `pnpm version X.Y.Z --no-git-tag-version && pnpm sync-version`; `check:version` fails on drift. Release packaging lives in `.github/workflows/release.yml` (push to `main` reads the version and publishes one GitHub release per new `v<version>`); `v*` tags and manual runs still work. `.github/workflows/test-build.yml` packages every pushed commit on any branch into a workflow artifact (version `<version>-<short sha>`, 14-day retention) without tagging or publishing a Release. The installer has not been installed or code-signed by an agent.
 
 ## Environment quirks (Windows, this machine)
 

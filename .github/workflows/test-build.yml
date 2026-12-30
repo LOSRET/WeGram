@@ -1,0 +1,124 @@
+name: Test Build
+
+# Every pushed commit on any branch produces a downloadable test installer:
+# version `<package.json version>-<short sha>`, attached to this run as a
+# workflow artifact for 14 days. Test builds never create tags, releases, or
+# publish anything; real releases stay in release.yml.
+on:
+  push:
+    branches: ['**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Package test build (Windows x64)
+    runs-on: windows-latest
+    # The NSIS build needs nsis + winCodeSign downloads and an Electron dist; 45 min is ample.
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Check out the pushed commit
+        uses: actions/checkout@v7
+
+      - name: Resolve the test version
+        id: version
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pkg = Get-Content package.json -Raw | ConvertFrom-Json
+          $sha = $env:GITHUB_SHA.Substring(0, 7)
+          $version = "$($pkg.version)-$sha"
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "sha=$sha" >> $env:GITHUB_OUTPUT
+          Write-Host "Test build version $version from commit $env:GITHUB_SHA"
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v6 # no version input: packageManager in package.json wins
+
+      - name: Install Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Stamp the test version into the workspace
+        env:
+          TEST_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # electron-builder reads apps/desktop/package.json and Electron reports it
+          # through app.getVersion(), so the test version is written into the root
+          # manifest and synced by the same script developers use.
+          node -e 'const fs = require("fs"); const p = "package.json"; const pkg = JSON.parse(fs.readFileSync(p, "utf8")); pkg.version = process.argv[1]; fs.writeFileSync(p, JSON.stringify(pkg, null, 2) + "\n");' $env:TEST_VERSION
+          pnpm sync-version
+          pnpm check:version
+          Write-Host "Packaging test build $env:TEST_VERSION"
+
+      - name: Verify (version check -> lint -> typecheck -> test -> build)
+        run: pnpm verify
+
+      # The installer carries this deployment's own api_id/api_hash (inlined into the
+      # main bundle by electron.vite.config.ts). Without them the packaged app refuses
+      # to start, so fail here instead of after a four-minute build.
+      - name: Check the API credentials are configured
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+        run: |
+          if (-not $env:TELEGRAM_API_ID -or -not $env:TELEGRAM_API_HASH) {
+            throw 'Repository secrets TELEGRAM_API_ID and TELEGRAM_API_HASH are required.'
+          }
+          Write-Host "Packaging with api_id $env:TELEGRAM_API_ID"
+
+      - name: Package the test installer
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+        run: pnpm --filter @wegram/desktop package:win
+
+      - name: Write build info
+        env:
+          TEST_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $info = @(
+            "WeGram test build (not a release)"
+            "version: $env:TEST_VERSION"
+            "commit: $env:GITHUB_SHA"
+            "ref: $env:GITHUB_REF_NAME"
+            "run: $env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
+            "built: $((Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'))"
+          )
+          $info | Set-Content apps/desktop/release/BUILD-INFO.txt -Encoding utf8
+
+      - name: Upload the test installer as a workflow artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: wegram-test-win-x64-${{ steps.version.outputs.sha }}
+          path: |
+            apps/desktop/release/*.exe
+            apps/desktop/release/*.blockmap
+            apps/desktop/release/BUILD-INFO.txt
+          # An empty pattern must fail the job instead of quietly publishing nothing.
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Summarize the build
+        env:
+          TEST_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          @(
+            '### WeGram test build'
+            ''
+            "- version: ``$env:TEST_VERSION``"
+            "- commit: ``$env:GITHUB_SHA``"
+            "- artifact: ``wegram-test-win-x64-${{ steps.version.outputs.sha }}`` (retention 14 days)"
+            '- this run does not create a tag or a GitHub Release'
+          ) | Add-Content $env:GITHUB_STEP_SUMMARY
